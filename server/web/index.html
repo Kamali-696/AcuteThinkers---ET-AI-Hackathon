@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AlertSphere — Fraud Intelligence Console</title>
+<style>
+  :root {
+    --bg:#0a0e1a; --panel:#111726; --panel2:#161e31; --line:#232c45;
+    --text:#e6eaf5; --muted:#7d87a3; --safe:#10b981; --warn:#f59e0b;
+    --danger:#ef4444; --accent:#4f6ef7; --accent2:#7c93ff;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); min-height:100vh;
+         font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
+         -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:920px; margin:0 auto; padding:0 20px 64px; }
+
+  /* ---------- top bar ---------- */
+  .topbar { display:flex; align-items:center; gap:14px; padding:22px 0 18px;
+            border-bottom:1px solid var(--line); margin-bottom:22px; }
+  .wordmark { font-size:19px; font-weight:800; letter-spacing:.14em; }
+  .wordmark span { color:var(--accent2); }
+  .tagline { font-size:11.5px; color:var(--muted); letter-spacing:.08em;
+             text-transform:uppercase; margin-top:2px; }
+  .conn-pill { margin-left:auto; display:flex; align-items:center; gap:8px;
+               font-size:12px; color:var(--muted); border:1px solid var(--line);
+               border-radius:99px; padding:6px 14px; }
+  .conn-dot { width:7px; height:7px; border-radius:50%; background:var(--muted); }
+  .conn-dot.live { background:var(--safe); box-shadow:0 0 8px var(--safe);
+                   animation:blink 1.6s infinite; }
+  @keyframes blink { 50% { opacity:.45; } }
+
+  /* ---------- status panel ---------- */
+  .status { background:var(--panel); border:1px solid var(--line);
+            border-radius:18px; padding:28px 24px 24px; text-align:center;
+            position:relative; overflow:hidden; transition:border-color .4s; }
+  .status.safe { border-color:rgba(16,185,129,.55); }
+  .status.suspicious { border-color:rgba(245,158,11,.65); }
+  .status.danger { border-color:rgba(239,68,68,.8); }
+  .status.danger::before { content:''; position:absolute; inset:0;
+      background:radial-gradient(ellipse at top, rgba(239,68,68,.14), transparent 65%);
+      animation:throb 1.2s infinite; pointer-events:none; }
+  @keyframes throb { 50% { opacity:.35; } }
+
+  /* scanning ring around the state icon */
+  .ring-wrap { width:96px; height:96px; margin:0 auto 14px; position:relative; }
+  .ring-wrap svg.icon { position:absolute; inset:26px; width:44px; height:44px; }
+  .ring { position:absolute; inset:0; border-radius:50%;
+          border:2px solid var(--line); }
+  .ring.sweep::after { content:''; position:absolute; inset:-2px; border-radius:50%;
+      border:2px solid transparent; border-top-color:var(--accent);
+      animation:spin 1.4s linear infinite; }
+  .status.suspicious .ring.sweep::after { border-top-color:var(--warn); }
+  .status.danger .ring.sweep::after { border-top-color:var(--danger);
+      animation-duration:.6s; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  .risk-label { font-size:26px; font-weight:800; letter-spacing:.06em; }
+  .safe .risk-label { color:var(--safe); }
+  .suspicious .risk-label { color:var(--warn); }
+  .danger .risk-label { color:var(--danger); }
+  .risk-sub { color:var(--muted); font-size:13.5px; margin-top:6px;
+              max-width:520px; margin-left:auto; margin-right:auto; line-height:1.5; }
+  .scam-type { display:none; margin:14px auto 0; font-size:13px; font-weight:700;
+               color:#fecaca; background:rgba(239,68,68,.12);
+               border:1px solid rgba(239,68,68,.4); border-radius:99px;
+               padding:7px 18px; width:fit-content; letter-spacing:.03em; }
+
+  /* waveform (heights driven by live audio amplitude) */
+  .wave { display:flex; align-items:center; justify-content:center; gap:3px;
+          height:44px; margin-top:18px; }
+  .wave i { display:block; width:4px; height:4px; border-radius:2px;
+            background:var(--accent); transition:height .12s ease; opacity:.85; }
+  .suspicious .wave i { background:var(--warn); }
+  .danger .wave i { background:var(--danger); }
+
+  /* ---------- controls ---------- */
+  .controls { display:flex; gap:12px; justify-content:center; margin:22px 0; }
+  .btn { display:inline-flex; align-items:center; gap:9px; border:0;
+         border-radius:12px; padding:14px 28px; font-size:14.5px; font-weight:700;
+         letter-spacing:.02em; cursor:pointer; transition:transform .1s, opacity .2s; }
+  .btn:active { transform:scale(.97); }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .btn-primary { background:linear-gradient(135deg, var(--accent), #3d55d4);
+                 color:#fff; box-shadow:0 6px 22px rgba(79,110,247,.35); }
+  .btn-stop { background:var(--panel2); color:var(--text);
+              border:1px solid var(--line); display:none; }
+  .btn svg { width:16px; height:16px; }
+
+  /* ---------- alerts ---------- */
+  .alerts { display:flex; flex-direction:column; gap:10px; margin-bottom:18px; }
+  .alert { display:flex; gap:14px; background:var(--panel);
+           border:1px solid var(--line); border-left:4px solid var(--danger);
+           border-radius:14px; padding:15px 18px; animation:slideIn .3s ease; }
+  .alert.pattern  { border-left-color:var(--warn); }
+  .alert.identify { border-left-color:var(--accent); }
+  @keyframes slideIn { from { transform:translateY(-8px); opacity:0; } }
+  .alert svg { width:22px; height:22px; flex:none; margin-top:2px; }
+  .alert h3 { font-size:14.5px; margin-bottom:3px; letter-spacing:.01em; }
+  .alert p { font-size:13px; color:#c6cde0; line-height:1.5; }
+  .alert .ev { font-size:12px; color:var(--muted); margin-top:6px; font-style:italic; }
+
+  /* ---------- panels ---------- */
+  .grid { display:grid; grid-template-columns:1.4fr 1fr; gap:16px; }
+  @media (max-width:720px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line);
+           border-radius:16px; padding:18px 20px; }
+  .panel h2 { font-size:11.5px; text-transform:uppercase; letter-spacing:.12em;
+              color:var(--muted); margin-bottom:12px; }
+  #transcript { min-height:110px; max-height:280px; overflow-y:auto;
+                font-size:14.5px; line-height:1.75; }
+  #transcript .chunk { opacity:.5; } #transcript .chunk:last-child { opacity:1; }
+  #transcript .placeholder { color:var(--muted); font-size:13px; }
+
+  .prob-row { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .prob-row label { width:82px; font-size:12.5px; color:var(--muted); flex:none; }
+  .prob-track { flex:1; height:7px; background:var(--panel2); border-radius:4px;
+                overflow:hidden; }
+  .prob-fill { height:100%; width:0%; border-radius:4px; transition:width .35s ease; }
+  .prob-fill.p-safe { background:var(--safe); }
+  .prob-fill.p-susp { background:var(--warn); }
+  .prob-fill.p-fraud { background:var(--danger); }
+  .prob-val { width:44px; font-size:12px; text-align:right; font-variant-numeric:tabular-nums; }
+
+  .tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
+  .tag { background:var(--panel2); border:1px solid var(--line); color:#aeb8d6;
+         border-radius:99px; padding:4px 12px; font-size:11.5px; letter-spacing:.02em; }
+
+  /* ---------- loading overlay (custom animation) ---------- */
+  .loader { position:fixed; inset:0; background:rgba(10,14,26,.92);
+            backdrop-filter:blur(4px); display:none; align-items:center;
+            justify-content:center; flex-direction:column; gap:22px; z-index:50; }
+  .loader.show { display:flex; }
+  .radar { width:88px; height:88px; position:relative; }
+  .radar span { position:absolute; inset:0; border-radius:50%;
+                border:2px solid rgba(79,110,247,.5); animation:radar 1.8s ease-out infinite; }
+  .radar span:nth-child(2) { animation-delay:.6s; }
+  .radar span:nth-child(3) { animation-delay:1.2s; }
+  .radar .core { position:absolute; inset:34px; border-radius:50%;
+                 background:var(--accent); animation:corePulse 1.8s ease-in-out infinite;
+                 border:0; }
+  @keyframes radar { from { transform:scale(.4); opacity:1; }
+                     to { transform:scale(1.25); opacity:0; } }
+  @keyframes corePulse { 50% { transform:scale(.8); } }
+  .loader p { color:var(--muted); font-size:13px; letter-spacing:.06em; }
+
+  .footer { text-align:center; color:var(--muted); font-size:11.5px;
+            margin-top:26px; line-height:1.7; }
+</style>
+</head>
+<body>
+
+<div class="loader" id="loader">
+  <div class="radar"><span></span><span></span><span></span><span class="core"></span></div>
+  <p id="loaderText">ESTABLISHING SECURE CHANNEL</p>
+</div>
+
+<div class="wrap">
+  <div class="topbar">
+    <svg width="40" height="40" viewBox="0 0 48 48" fill="none">
+      <path d="M24 4 L42 11 V23 C42 34.5 34.4 41.6 24 45 C13.6 41.6 6 34.5 6 23 V11 Z"
+            fill="url(#g1)" stroke="#7c93ff" stroke-width="1.4"/>
+      <path d="M15.5 24.5 L21.5 30 L33 17.5" stroke="#fff" stroke-width="3.4"
+            stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <defs><linearGradient id="g1" x1="6" y1="4" x2="42" y2="45">
+        <stop stop-color="#4f6ef7"/><stop offset="1" stop-color="#2a3a8c"/>
+      </linearGradient></defs>
+    </svg>
+    <div>
+      <div class="wordmark">ALERT<span>SPHERE</span></div>
+      <div class="tagline">Real-time call fraud intelligence</div>
+    </div>
+    <div class="conn-pill"><span class="conn-dot" id="connDot"></span><span id="connText">Offline</span></div>
+  </div>
+
+  <div id="statusCard" class="status safe">
+    <div class="ring-wrap">
+      <div class="ring" id="ring"></div>
+      <svg class="icon" id="stateIcon" viewBox="0 0 24 24" fill="none">
+        <path d="M12 2 L20 5.5 V11 C20 16.6 16.4 20.4 12 22 C7.6 20.4 4 16.6 4 11 V5.5 Z"
+              stroke="#10b981" stroke-width="1.8" fill="rgba(16,185,129,.12)"/>
+      </svg>
+    </div>
+    <div class="risk-label" id="riskLabel">STANDBY</div>
+    <div class="risk-sub" id="riskSub">Start protection and speak — the system transcribes,
+      classifies and raises alerts in about three seconds.</div>
+    <div class="scam-type" id="scamType"></div>
+    <div class="wave" id="wave"></div>
+  </div>
+
+  <div class="controls">
+    <button class="btn btn-primary" id="startBtn">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 a3.5 3.5 0 0 1 3.5 3.5 V11 a3.5 3.5 0 0 1-7 0 V6.5 A3.5 3.5 0 0 1 12 3 Z M5.5 11 a6.5 6.5 0 0 0 13 0 M12 17.5 V21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      Start Protection
+    </button>
+    <button class="btn btn-stop" id="stopBtn">
+      <svg viewBox="0 0 24 24" fill="none"><rect x="6" y="6" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.9"/></svg>
+      End Session
+    </button>
+  </div>
+
+  <div class="alerts" id="alerts"></div>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Live transcript</h2>
+      <div id="transcript"><span class="placeholder">Audio transcription will appear here.</span></div>
+    </div>
+    <div class="panel">
+      <h2>Model assessment</h2>
+      <div class="prob-row"><label>Safe</label>
+        <div class="prob-track"><div class="prob-fill p-safe" id="pSafe"></div></div>
+        <span class="prob-val" id="vSafe">—</span></div>
+      <div class="prob-row"><label>Suspicious</label>
+        <div class="prob-track"><div class="prob-fill p-susp" id="pSusp"></div></div>
+        <span class="prob-val" id="vSusp">—</span></div>
+      <div class="prob-row"><label>Fraud</label>
+        <div class="prob-track"><div class="prob-fill p-fraud" id="pFraud"></div></div>
+        <span class="prob-val" id="vFraud">—</span></div>
+      <h2 style="margin-top:16px">Detected tactics</h2>
+      <div class="tags" id="tags"><span class="tag" style="opacity:.5">none yet</span></div>
+    </div>
+  </div>
+
+  <div class="footer">
+    Detection coverage: digital arrest · KYC &amp; card fraud · UPI refund · courier/customs ·
+    remote access · utility · lottery · task jobs · investment · loan apps · family emergency ·
+    sextortion · romance · tax schemes · SIM swap · marketplace · insurance<br>
+    Audio is analyzed in real time and never stored.
+  </div>
+</div>
+
+<script>
+const TARGET_RATE = 16000, BARS = 36;
+let ws, audioCtx, workletNode, mediaStream, running = false;
+const $ = id => document.getElementById(id);
+
+// build waveform bars
+for (let i = 0; i < BARS; i++) $('wave').appendChild(document.createElement('i'));
+const bars = $('wave').children;
+
+const ICONS = {
+  safe: `<path d="M12 2 L20 5.5 V11 C20 16.6 16.4 20.4 12 22 C7.6 20.4 4 16.6 4 11 V5.5 Z" stroke="#10b981" stroke-width="1.8" fill="rgba(16,185,129,.12)"/><path d="M8.5 12 L11 14.5 L15.5 9.5" stroke="#10b981" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
+  suspicious: `<path d="M12 3 L22 20 H2 Z" stroke="#f59e0b" stroke-width="1.8" fill="rgba(245,158,11,.1)" stroke-linejoin="round"/><path d="M12 9.5 V14.5 M12 17 V17.2" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"/>`,
+  danger: `<circle cx="12" cy="12" r="9.5" stroke="#ef4444" stroke-width="1.8" fill="rgba(239,68,68,.12)"/><path d="M12 7 V13 M12 16.4 V16.6" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/>`,
+};
+const ALERT_ICONS = {
+  sensitive_request: `<circle cx="12" cy="12" r="9.5" stroke="#ef4444" stroke-width="1.8"/><path d="M12 7 V13 M12 16.4 V16.6" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/>`,
+  scam_pattern: `<path d="M12 3 L22 20 H2 Z" stroke="#f59e0b" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.5 V14.5 M12 17 V17.2" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"/>`,
+  scam_identified: `<circle cx="11" cy="11" r="6.5" stroke="#7c93ff" stroke-width="1.8"/><path d="M15.8 15.8 L20 20" stroke="#7c93ff" stroke-width="1.9" stroke-linecap="round"/>`,
+};
+
+const workletCode = `
+class Capture extends AudioWorkletProcessor {
+  process(inputs) {
+    const ch = inputs[0][0];
+    if (ch) this.port.postMessage(ch.slice(0));
+    return true;
+  }
+}
+registerProcessor('capture', Capture);`;
+
+function downsampleTo16k(f32, srcRate) {
+  const ratio = srcRate / TARGET_RATE, n = Math.floor(f32.length / ratio);
+  const out = new Int16Array(n);
+  for (let i = 0; i < n; i++)
+    out[i] = Math.max(-1, Math.min(1, f32[Math.floor(i * ratio)])) * 32767;
+  return out;
+}
+
+function paintWave(f32) {
+  // RMS of the packet drives a scrolling bar pattern
+  let sum = 0;
+  for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
+  const rms = Math.sqrt(sum / f32.length);
+  const h = Math.min(40, 4 + rms * 300);
+  for (let i = 0; i < BARS - 1; i++)
+    bars[i].style.height = bars[i + 1].style.height;
+  bars[BARS - 1].style.height = h + 'px';
+}
+
+async function start() {
+  $('startBtn').disabled = true;
+  $('loader').classList.add('show');
+  $('loaderText').textContent = 'ESTABLISHING SECURE CHANNEL';
+  try {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws/analyze`);
+    ws.onmessage = e => handle(JSON.parse(e.data));
+    ws.onclose = () => { if (running) stop(); };
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+
+    $('loaderText').textContent = 'REQUESTING MICROPHONE ACCESS';
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true } });
+    audioCtx = new AudioContext();
+    const blob = new Blob([workletCode], { type: 'application/javascript' });
+    await audioCtx.audioWorklet.addModule(URL.createObjectURL(blob));
+    const src = audioCtx.createMediaStreamSource(mediaStream);
+    workletNode = new AudioWorkletNode(audioCtx, 'capture');
+    workletNode.port.onmessage = e => {
+      paintWave(e.data);
+      if (ws.readyState === 1) ws.send(downsampleTo16k(e.data, audioCtx.sampleRate).buffer);
+    };
+    src.connect(workletNode);
+
+    running = true;
+    $('startBtn').style.display = 'none';
+    $('stopBtn').style.display = 'inline-flex';
+    $('connDot').classList.add('live');
+    $('connText').textContent = 'Live — streaming';
+    $('transcript').innerHTML = '';
+    $('alerts').innerHTML = '';
+    $('scamType').style.display = 'none';
+    $('ring').classList.add('sweep');
+    setRisk('safe', 'Listening. Conversation appears normal so far.');
+    $('riskLabel').textContent = 'MONITORING';
+  } catch (err) {
+    $('connText').textContent = 'Error: ' + err.message;
+    $('startBtn').disabled = false;
+  } finally {
+    $('loader').classList.remove('show');
+  }
+}
+
+function stop() {
+  running = false;
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'end' }));
+  if (workletNode) workletNode.disconnect();
+  if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+  if (audioCtx) audioCtx.close();
+  $('startBtn').style.display = 'inline-flex';
+  $('startBtn').disabled = false;
+  $('stopBtn').style.display = 'none';
+  $('connDot').classList.remove('live');
+  $('connText').textContent = 'Session ended';
+  $('ring').classList.remove('sweep');
+  for (const b of bars) b.style.height = '4px';
+}
+
+function setRisk(risk, sub) {
+  $('statusCard').className = 'status ' + risk;
+  const labels = { safe: 'MONITORING', suspicious: 'SUSPICIOUS ACTIVITY', danger: 'FRAUD ALERT' };
+  $('riskLabel').textContent = labels[risk];
+  if (sub) $('riskSub').textContent = sub;
+  $('stateIcon').innerHTML = ICONS[risk];
+}
+
+function setProb(fillId, valId, p) {
+  $(fillId).style.width = (p * 100).toFixed(0) + '%';
+  $(valId).textContent = (p * 100).toFixed(0) + '%';
+}
+
+function handle(msg) {
+  if (msg.type === 'analysis') {
+    if (msg.transcript) {
+      const s = document.createElement('span');
+      s.className = 'chunk'; s.textContent = msg.transcript + ' ';
+      $('transcript').appendChild(s);
+      $('transcript').scrollTop = $('transcript').scrollHeight;
+    }
+    const subs = {
+      safe: 'Conversation appears normal.',
+      suspicious: 'Caution — this caller is showing known scam behaviour.',
+      danger: 'Do not share any information or transfer money. Consider ending this call.' };
+    setRisk(msg.risk, subs[msg.risk]);
+    const p = msg.classifier;
+    setProb('pSafe', 'vSafe', p.safe);
+    setProb('pSusp', 'vSusp', p.suspicious);
+    setProb('pFraud', 'vFraud', p.fraud);
+    if (msg.scam_type) {
+      $('scamType').textContent = 'IDENTIFIED: ' + msg.scam_type.toUpperCase();
+      $('scamType').style.display = 'block';
+    }
+    $('tags').innerHTML = (msg.stages || []).length
+      ? msg.stages.map(t => `<span class="tag">${t.replaceAll('_',' ')}</span>`).join('')
+      : '<span class="tag" style="opacity:.5">none yet</span>';
+    (msg.alerts || []).forEach(a => {
+      const cls = a.type === 'scam_pattern' ? ' pattern'
+                : a.type === 'scam_identified' ? ' identify' : '';
+      const d = document.createElement('div');
+      d.className = 'alert' + cls;
+      d.innerHTML = `<svg viewBox="0 0 24 24" fill="none">${ALERT_ICONS[a.type] || ALERT_ICONS.scam_pattern}</svg>
+        <div><h3>${a.title}</h3><p>${a.message}</p>
+        ${a.evidence ? `<div class="ev">heard: “${a.evidence}”</div>` : ''}</div>`;
+      $('alerts').prepend(d);
+      beep();
+    });
+  } else if (msg.type === 'summary') {
+    $('connText').textContent = `Summary — risk: ${msg.risk}` +
+      (msg.scam_type ? ` · ${msg.scam_type}` : '') +
+      (msg.sensitive_items.length ? ` · demands: ${msg.sensitive_items.join(', ')}` : '');
+  }
+}
+
+function beep() {
+  const ctx = new AudioContext();
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+  g.gain.setValueAtTime(.22, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + .45);
+  o.start(); o.stop(ctx.currentTime + .45);
+}
+
+$('startBtn').onclick = start;
+$('stopBtn').onclick = stop;
+</script>
+</body>
+</html>
