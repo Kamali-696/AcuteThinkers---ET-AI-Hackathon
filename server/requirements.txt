@@ -6,3 +6,4 @@ scikit-learn==1.6.1
 numpy<2.3
 joblib==1.4.2
 websockets==14.1
+sounddevice==0.5.1

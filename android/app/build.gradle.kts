@@ -12,8 +12,8 @@ android {
         applicationId = "com.alertsphere.app"
         minSdk = 29          // Call-screening role requires Android 10+
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.4-miclevel"
+        versionCode = 13
+        versionName = "3.2-connect"
     }
 
     buildTypes {

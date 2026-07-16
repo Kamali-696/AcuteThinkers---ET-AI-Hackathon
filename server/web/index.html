@@ -32,6 +32,8 @@
   @keyframes blink { 50% { opacity:.45; } }
 
   /* ---------- status panel ---------- */
+  .selftest-label { text-align:center; color:var(--muted); font-size:10.5px;
+                    letter-spacing:.14em; text-transform:uppercase; margin-bottom:8px; }
   .status { background:var(--panel); border:1px solid var(--line);
             border-radius:18px; padding:28px 24px 24px; text-align:center;
             position:relative; overflow:hidden; transition:border-color .4s; }
@@ -213,13 +215,15 @@
       Live activity — all devices
       <span class="conn-dot" id="monDot" style="margin-left:auto"></span>
     </h2>
-    <div class="monitor-sub">Every call the brain is analyzing right now, including your phone —
-      no need to press Start Protection here to see it.</div>
+    <div class="monitor-sub">Live phone calls appear here automatically — the AlertSphere app
+      connects to this computer on its own. Put the call on speaker near this computer: its
+      microphone hears the caller, the brain analyzes, and alerts go straight to the phone.</div>
     <div class="sessions" id="sessions">
       <div class="monitor-empty" id="sessionsEmpty">No active sessions. Waiting for a call or test to begin…</div>
     </div>
   </div>
 
+  <div class="selftest-label">Self-test · this computer's own microphone</div>
   <div id="statusCard" class="status safe">
     <div class="ring-wrap">
       <div class="ring" id="ring"></div>
@@ -229,8 +233,9 @@
       </svg>
     </div>
     <div class="risk-label" id="riskLabel">STANDBY</div>
-    <div class="risk-sub" id="riskSub">This device's own microphone test. Start protection and speak —
-      the system transcribes, classifies and raises alerts in about three seconds.</div>
+    <div class="risk-sub" id="riskSub">Optional demo without a phone: start protection and speak into
+      this computer's microphone — the system transcribes, classifies and raises alerts in about
+      three seconds. Real phone calls appear in the panel above automatically.</div>
     <div class="scam-type" id="scamType"></div>
     <div class="wave" id="wave"></div>
   </div>
@@ -378,8 +383,9 @@ function stop() {
   $('startBtn').style.display = 'inline-flex';
   $('startBtn').disabled = false;
   $('stopBtn').style.display = 'none';
-  $('connDot').classList.remove('live');
-  $('connText').textContent = 'Session ended';
+  // Hand the header pill back to the live monitor link (self-test is over).
+  if (monOnline) { $('connDot').classList.add('live'); $('connText').textContent = 'Console online'; }
+  else { $('connDot').classList.remove('live'); $('connText').textContent = 'Offline'; }
   $('ring').classList.remove('sweep');
   for (const b of bars) b.style.height = '4px';
 }
@@ -468,16 +474,18 @@ function monRender() {
     const s = monSessions.get(id);
     const alertsHtml = s.alerts.slice(-3).map(a =>
       `<div class="session-alert">${a.title}${a.evidence ? ` — heard: "${a.evidence}"` : ''}</div>`).join('');
-    // Make silence visible instead of an empty card that looks broken —
-    // if several updates in a row carried no transcript, the audio isn't
-    // reaching the AI (usually a speakerphone/mic issue on a real call).
+    // Make silence visible instead of an empty card that looks broken — if
+    // several updates in a row carried no transcript, this computer's mic
+    // isn't picking up the caller: almost always the call isn't on speaker,
+    // or the phone is too far from the computer.
     let transcriptHtml;
     if (s.transcript) {
       transcriptHtml = `<div class="session-transcript">"${s.transcript}"</div>`;
     } else if (s.silentUpdates >= 3) {
       transcriptHtml = `<div class="session-transcript" style="color:#f59e0b">` +
-        `No speech detected yet (${s.silentUpdates} chunks of silence) — ` +
-        `check the caller's audio is actually reaching the microphone.</div>`;
+        `No speech heard yet (${s.silentUpdates} silent chunks). Put the call on ` +
+        `SPEAKER and keep the phone near this computer so its microphone can hear ` +
+        `the caller.</div>`;
     } else {
       transcriptHtml = `<div class="session-transcript" style="opacity:.5">Listening…</div>`;
     }
@@ -493,11 +501,23 @@ function monRender() {
   }).join('');
 }
 
+let monOnline = false;
 function connectMonitor() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const mws = new WebSocket(`${proto}://${location.host}/ws/monitor`);
-  mws.onopen = () => $('monDot').classList.add('live');
-  mws.onclose = () => { $('monDot').classList.remove('live'); setTimeout(connectMonitor, 2000); };
+  mws.onopen = () => {
+    monOnline = true;
+    $('monDot').classList.add('live');
+    // Reflect the REAL link to the brain in the header, unless a local
+    // self-test is actively streaming (that owns the pill while it runs).
+    if (!running) { $('connDot').classList.add('live'); $('connText').textContent = 'Console online'; }
+  };
+  mws.onclose = () => {
+    monOnline = false;
+    $('monDot').classList.remove('live');
+    if (!running) { $('connDot').classList.remove('live'); $('connText').textContent = 'Offline'; }
+    setTimeout(connectMonitor, 2000);
+  };
   mws.onerror = () => mws.close();
   mws.onmessage = e => {
     const msg = JSON.parse(e.data);

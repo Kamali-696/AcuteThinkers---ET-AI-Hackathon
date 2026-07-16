@@ -8,27 +8,38 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
-import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * WebSocket client for the AlertSphere brain (/ws/analyze).
- * Sends raw PCM (16-bit LE mono 16 kHz) binary frames; receives JSON analysis.
+ * Persistent WebSocket link to the AlertSphere brain (/ws/phone).
  *
- * Reliability contract for live calls:
- *  - auto-reconnects with backoff if the socket drops mid-call
- *  - audio sent while disconnected is buffered (last ~10 s) and flushed on
- *    reconnect, so a Wi-Fi hiccup doesn't blind the detector
- *  - all failures degrade to onState() callbacks, never exceptions on the
- *    capture thread
+ * The phone does NOT stream audio. It opens this connection while the app is
+ * running and tells the server when a call starts/ends; the server captures
+ * the LAPTOP's microphone (call on speaker), runs detection, and pushes
+ * analysis + alerts back down this same socket.
+ *
+ * Design notes that make this reliable during real calls:
+ *  - The link is opened while IDLE (no call), over Wi-Fi, UNBOUND. An already
+ *    established Wi-Fi TCP socket keeps flowing when the call moves the
+ *    *default route* to cellular — the route change only affects NEW sockets,
+ *    and the Wi-Fi interface itself stays up. So the connection that matters is
+ *    made at the calm moment, not the fragile instant the call is answered.
+ *  - The socket factory is chosen PER connect attempt via `socketFactoryProvider`
+ *    so a mid-call reconnect can pin itself to Wi-Fi (when the default route has
+ *    moved), while the idle connect stays unbound (avoids binding to a stale
+ *    Wi-Fi Network handle, which itself causes connect timeouts).
+ *  - Reconnects forever with capped backoff — never permanently gives up while
+ *    the service lives. The service re-runs discovery if the address changed.
+ *  - call_started is re-sent automatically on reconnect so a Wi-Fi hiccup
+ *    doesn't stop detection mid-call.
  */
 class AnalysisClient(
     private val serverUrl: String,
     private val onAnalysis: (Analysis) -> Unit,
     private val onState: (String) -> Unit,
+    private val socketFactoryProvider: () -> javax.net.SocketFactory? = { null },
 ) {
     data class Alert(val type: String, val title: String, val message: String,
                      val evidence: String)
@@ -36,7 +47,9 @@ class AnalysisClient(
                         val stages: List<String>, val alerts: List<Alert>,
                         val scamType: String?)
 
-    private val http = OkHttpClient.Builder()
+    // One shared base (thread pools, connection pool). Per-attempt variants are
+    // derived with newBuilder() so we can swap the socket factory cheaply.
+    private val baseHttp = OkHttpClient.Builder()
         .pingInterval(10, TimeUnit.SECONDS)
         .connectTimeout(5, TimeUnit.SECONDS)
         .build()
@@ -45,21 +58,24 @@ class AnalysisClient(
     private var ws: WebSocket? = null
     private val connected = AtomicBoolean(false)
     private val ended = AtomicBoolean(false)
+    private val callActive = AtomicBoolean(false)  // a call is in progress
     private var retries = 0
 
-    // ~10 s of audio at 16 kHz mono 16-bit = 320 kB; buffer in 200 ms packets
-    private val pending = ArrayDeque<ByteArray>()
-    private val maxPending = 50
+    fun isConnected() = connected.get()
 
     fun connect() {
         if (ended.get()) return
+        val http = baseHttp.newBuilder()
+            .apply { socketFactoryProvider()?.let { socketFactory(it) } }
+            .build()
         val req = Request.Builder().url(serverUrl).build()
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connected.set(true)
                 retries = 0
                 onState("connected")
-                flushPending(webSocket)
+                // Resume detection immediately if we reconnected mid-call.
+                if (callActive.get()) webSocket.send("""{"type":"call_started"}""")
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -68,6 +84,10 @@ class AnalysisClient(
                     when (o.optString("type")) {
                         "ready" -> onState("ready")
                         "analysis" -> onAnalysis(parse(o))
+                        "listening" -> onState(
+                            if (o.optBoolean("active", true)) "listening"
+                            else "listen-idle")
+                        "listen_error" -> onState("listen_error: ${o.optString("message")}")
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "bad message", e)
@@ -77,7 +97,11 @@ class AnalysisClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, r: Response?) {
                 connected.set(false)
                 Log.e(TAG, "ws failure", t)
-                onState("error: ${t.message}")
+                val detail = when {
+                    r != null -> "HTTP ${r.code}"
+                    else -> "${t.javaClass.simpleName}: ${t.message ?: "no route"}"
+                }
+                onState("error: $detail")
                 scheduleReconnect()
             }
 
@@ -89,23 +113,14 @@ class AnalysisClient(
         })
     }
 
+    // Persistent link: retry forever with capped backoff. The owning service
+    // re-runs discovery separately if the server's address may have changed.
     private fun scheduleReconnect() {
-        if (ended.get() || retries >= MAX_RETRIES) {
-            if (retries >= MAX_RETRIES) onState("gave up reconnecting")
-            return
-        }
-        val delay = (500L * (1 shl retries)).coerceAtMost(4000L) // 0.5,1,2,4,4...
+        if (ended.get()) return
+        val delay = (500L * (1 shl retries.coerceAtMost(3))).coerceAtMost(4000L) // 0.5,1,2,4,4…
         retries++
-        onState("reconnecting in ${delay}ms (attempt $retries)")
+        onState("reconnecting")
         main.postDelayed({ if (!ended.get()) connect() }, delay)
-    }
-
-    private fun flushPending(socket: WebSocket) {
-        synchronized(pending) {
-            while (pending.isNotEmpty()) {
-                socket.send(pending.removeFirst().toByteString())
-            }
-        }
     }
 
     private fun parse(o: JSONObject): Analysis {
@@ -124,29 +139,31 @@ class AnalysisClient(
             if (o.isNull("scam_type")) null else o.optString("scam_type"))
     }
 
-    /** Safe to call from the capture thread at any connection state. */
-    fun sendAudio(pcm: ByteArray, len: Int) {
-        if (ended.get()) return
-        val socket = ws
-        if (connected.get() && socket != null) {
-            socket.send(pcm.toByteString(0, len))
-        } else {
-            synchronized(pending) {
-                if (pending.size >= maxPending) pending.removeFirst()
-                pending.addLast(pcm.copyOf(len))
-            }
-        }
+    /** Tell the brain a call has started, so it begins listening on the
+     *  laptop mic. Safe to call before the socket is open — it will be sent
+     *  on connect. */
+    fun startCall() {
+        callActive.set(true)
+        if (connected.get()) ws?.send("""{"type":"call_started"}""")
     }
 
-    fun end() {
+    /** Tell the brain the call ended, so it stops listening. The socket stays
+     *  open (persistent link) ready for the next call. */
+    fun endCall() {
+        callActive.set(false)
+        if (connected.get()) ws?.send("""{"type":"call_ended"}""")
+    }
+
+    /** Tear down the connection entirely (service shutting down). */
+    fun close() {
         ended.set(true)
-        ws?.send("""{"type":"end"}""")
-        ws?.close(1000, "call ended")
+        callActive.set(false)
+        runCatching { ws?.send("""{"type":"call_ended"}""") }
+        ws?.close(1000, "client closing")
         ws = null
     }
 
     companion object {
         private const val TAG = "AlertSphere.WS"
-        private const val MAX_RETRIES = 8
     }
 }

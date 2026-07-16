@@ -60,8 +60,10 @@ object SetupChecker {
     val items: List<SetupItem> = listOf(
         SetupItem(
             id = "mic",
-            title = "Microphone",
-            why = "To hear the call (on speaker) and detect fraud in real time. Audio is analyzed live and never stored.",
+            title = "Microphone access",
+            why = "Required by Android to keep call protection running in the " +
+                "background. The phone itself does not record — your computer " +
+                "listens on speaker and does the detection.",
             isGranted = { granted(it, Manifest.permission.RECORD_AUDIO) },
             request = { runtime(it, "mic", Manifest.permission.RECORD_AUDIO) },
         ),
