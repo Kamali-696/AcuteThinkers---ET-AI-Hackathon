@@ -231,6 +231,13 @@ class AlertOverlay(
         }
     }
 
+    /** Short vibration nudge to draw attention back to an unresolved hint —
+     *  a silent amber pill is easy to miss while looking at the caller. */
+    fun pulseHint() {
+        if (root == null) return
+        vibrate()
+    }
+
     fun hide() {
         stopPulse()
         root?.let { runCatching { wm.removeView(it) } }

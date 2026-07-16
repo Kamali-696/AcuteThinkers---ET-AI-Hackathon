@@ -16,6 +16,11 @@ WebSocket protocol (ws://host:8000/ws/analyze):
 The SAME endpoint serves the web demo, the Android app, and (later) a telecom
 media-stream bridge — only the audio source differs.
 
+Monitor channel (ws://host:8000/ws/monitor): a read-only broadcast of every
+/ws/analyze session happening anywhere — phone calls, the web demo, test
+scripts — so the web console can show live activity from OTHER devices, not
+just whatever microphone is running in that same browser tab.
+
 Run:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
@@ -23,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -30,7 +36,8 @@ import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
-from .detectors.fraud import FraudClassifier
+from . import discovery
+from .detectors.fraud import TYPE_INFO, FraudClassifier
 from .detectors.fusion import CallSession
 from .detectors.sensitive import SensitiveDetector
 from .stt import SAMPLE_RATE, SpeechToText
@@ -47,9 +54,31 @@ stt = SpeechToText(model_size="small")
 sensitive = SensitiveDetector()
 fraud = FraudClassifier()
 
+# ---------------------------------------------------------------- monitor
+# Every browser tab open on the console auto-subscribes here (no button
+# needed) and gets a live feed of ALL analyze sessions — whichever device
+# they come from — so the dashboard reflects real phone calls, not just
+# whatever's happening in that one tab's own microphone.
+monitor_clients: set[WebSocket] = set()
+
+
+async def broadcast(event: dict) -> None:
+    if not monitor_clients:
+        return
+    text = json.dumps(event)
+    dead = []
+    for client in monitor_clients:
+        try:
+            await client.send_text(text)
+        except Exception:
+            dead.append(client)
+    for client in dead:
+        monitor_clients.discard(client)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    discovery.start()
     log.info("Loading models (first run downloads them, please wait)...")
     await asyncio.to_thread(stt.load)
     await asyncio.to_thread(sensitive.load)
@@ -72,20 +101,45 @@ async def health():
             "fraud_clf": fraud._clf is not None}
 
 
+@app.websocket("/ws/monitor")
+async def ws_monitor(ws: WebSocket):
+    """Read-only: the console connects here on page load (not tied to the
+    Start Protection button) and receives every session's activity live."""
+    await ws.accept()
+    monitor_clients.add(ws)
+    log.info("monitor client connected (%d total)", len(monitor_clients))
+    try:
+        while True:
+            # No client messages expected; just detect disconnect.
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+    except WebSocketDisconnect:
+        pass
+    finally:
+        monitor_clients.discard(ws)
+        log.info("monitor client disconnected (%d total)", len(monitor_clients))
+
+
 @app.websocket("/ws/analyze")
 async def ws_analyze(ws: WebSocket):
     await ws.accept()
+    session_id = uuid.uuid4().hex[:8]
+    source = ws.client.host if ws.client else "unknown"
     session = CallSession(sensitive=sensitive, fraud=fraud)
     buffer = np.zeros(0, dtype=np.float32)
     processed_chunks = 0
     await ws.send_text(json.dumps({"type": "ready"}))
-    log.info("session started")
+    log.info("session started [%s] from %s", session_id, source)
+    await broadcast({"type": "session_started", "session_id": session_id, "source": source})
 
     async def analyze_text(text: str):
         nonlocal processed_chunks
         result = await asyncio.to_thread(session.add_transcript, text)
         processed_chunks += 1
         await ws.send_text(json.dumps({"type": "analysis", **result}))
+        await broadcast({"type": "session_update", "session_id": session_id,
+                         "source": source, **result})
         for a in result["alerts"]:
             log.warning("ALERT [%s] %s", result["risk"], a["title"])
 
@@ -102,7 +156,7 @@ async def ws_analyze(ws: WebSocket):
                     chunk, buffer = buffer[:CHUNK_SAMPLES], buffer[CHUNK_SAMPLES:]
                     text = await asyncio.to_thread(stt.transcribe, chunk)
                     if text:
-                        log.info("heard: %s", text)
+                        log.info("heard [%s]: %s", session_id, text)
                     await analyze_text(text)
 
             # ---- text: control / direct-text analysis
@@ -118,8 +172,7 @@ async def ws_analyze(ws: WebSocket):
                     if len(buffer) > SAMPLE_RATE // 2:
                         text = await asyncio.to_thread(stt.transcribe, buffer)
                         await analyze_text(text)
-                    from .detectors.fraud import TYPE_INFO
-                    await ws.send_text(json.dumps({
+                    summary = {
                         "type": "summary",
                         "risk": session.risk,
                         "scam_type": (TYPE_INFO[session.identified_type]["name"]
@@ -127,10 +180,15 @@ async def ws_analyze(ws: WebSocket):
                         "sensitive_items": sorted(session.alerted_items),
                         "scam_stages": sorted(session.alerted_stages),
                         "chunks": processed_chunks,
-                    }))
+                    }
+                    await ws.send_text(json.dumps(summary))
+                    await broadcast({"type": "session_ended", "session_id": session_id,
+                                     "source": source, **summary})
                     break
     except WebSocketDisconnect:
         pass
     finally:
-        log.info("session ended: risk=%s items=%s stages=%s",
-                 session.risk, session.alerted_items, session.alerted_stages)
+        log.info("session ended [%s]: risk=%s items=%s stages=%s",
+                 session_id, session.risk, session.alerted_items, session.alerted_stages)
+        await broadcast({"type": "session_closed", "session_id": session_id, "source": source,
+                         "risk": session.risk})

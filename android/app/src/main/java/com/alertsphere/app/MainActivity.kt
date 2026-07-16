@@ -253,6 +253,38 @@ class MainActivity : ComponentActivity() {
                     Text("ANALYSIS SERVER", color = TextMuted, fontSize = 10.sp,
                         letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
+
+                    var findState by remember { mutableStateOf<Pair<String, Color>?>(null) }
+                    Button(
+                        onClick = {
+                            findState = "Searching this network…" to TextMuted
+                            Thread {
+                                val found = com.alertsphere.app.net.ServerDiscovery.discover()
+                                runOnUiThread {
+                                    if (found != null) {
+                                        url = found
+                                        prefs.edit().putString("server_url", found).apply()
+                                        findState = "Found: $found" to Safe
+                                    } else {
+                                        findState = "No AlertSphere server found on this " +
+                                            "Wi-Fi — enter the address manually below" to Danger
+                                    }
+                                }
+                            }.start()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("Find server on this network", fontSize = 13.5.sp) }
+                    findState?.let { (msg, color) ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(msg, color = color, fontSize = 11.5.sp, lineHeight = 15.sp)
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Text("OR ENTER MANUALLY", color = TextMuted, fontSize = 9.sp,
+                        letterSpacing = 1.5.sp)
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = url, onValueChange = {
                             url = it

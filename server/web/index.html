@@ -88,7 +88,7 @@
               border:1px solid var(--line); display:none; }
   .btn svg { width:16px; height:16px; }
 
-  /* ---------- alerts ---------- */
+  /* ---------- alerts (local tab test) ---------- */
   .alerts { display:flex; flex-direction:column; gap:10px; margin-bottom:18px; }
   .alert { display:flex; gap:14px; background:var(--panel);
            border:1px solid var(--line); border-left:4px solid var(--danger);
@@ -107,7 +107,7 @@
   .panel { background:var(--panel); border:1px solid var(--line);
            border-radius:16px; padding:18px 20px; }
   .panel h2 { font-size:11.5px; text-transform:uppercase; letter-spacing:.12em;
-              color:var(--muted); margin-bottom:12px; }
+              color:var(--muted); margin-bottom:12px; display:flex; align-items:center; gap:8px; }
   #transcript { min-height:110px; max-height:280px; overflow-y:auto;
                 font-size:14.5px; line-height:1.75; }
   #transcript .chunk { opacity:.5; } #transcript .chunk:last-child { opacity:1; }
@@ -126,6 +126,37 @@
   .tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
   .tag { background:var(--panel2); border:1px solid var(--line); color:#aeb8d6;
          border-radius:99px; padding:4px 12px; font-size:11.5px; letter-spacing:.02em; }
+
+  /* ---------- live activity (all devices) ---------- */
+  .monitor-panel { background:var(--panel); border:1px solid var(--line);
+                   border-radius:16px; padding:18px 20px; margin-bottom:16px; }
+  .monitor-panel h2 { font-size:11.5px; text-transform:uppercase; letter-spacing:.12em;
+                       color:var(--muted); margin-bottom:4px; display:flex;
+                       align-items:center; gap:8px; }
+  .monitor-sub { color:var(--muted); font-size:12px; margin-bottom:14px; }
+  .sessions { display:flex; flex-direction:column; gap:10px; max-height:420px;
+              overflow-y:auto; }
+  .session-card { background:var(--panel2); border:1px solid var(--line);
+                  border-left:4px solid var(--muted); border-radius:12px;
+                  padding:13px 16px; transition:border-color .3s; }
+  .session-card.safe { border-left-color:var(--safe); }
+  .session-card.suspicious { border-left-color:var(--warn); }
+  .session-card.danger { border-left-color:var(--danger);
+                         animation:cardPulse 1s infinite; }
+  .session-card.closed { opacity:.55; }
+  @keyframes cardPulse { 50% { box-shadow:0 0 0 3px rgba(239,68,68,.12); } }
+  .session-top { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .session-source { font-size:12.5px; font-weight:700; font-family:monospace; }
+  .session-risk { margin-left:auto; font-size:10.5px; font-weight:800;
+                  letter-spacing:.06em; padding:3px 10px; border-radius:99px; }
+  .session-risk.safe { color:var(--safe); background:rgba(16,185,129,.12); }
+  .session-risk.suspicious { color:var(--warn); background:rgba(245,158,11,.12); }
+  .session-risk.danger { color:var(--danger); background:rgba(239,68,68,.14); }
+  .session-transcript { font-size:12.5px; color:#c6cde0; line-height:1.5;
+                         margin-bottom:6px; }
+  .session-alert { font-size:12px; color:#fecaca; background:rgba(239,68,68,.08);
+                   border-radius:8px; padding:6px 10px; margin-top:5px; }
+  .monitor-empty { color:var(--muted); font-size:12.5px; text-align:center; padding:20px; }
 
   /* ---------- loading overlay (custom animation) ---------- */
   .loader { position:fixed; inset:0; background:rgba(10,14,26,.92);
@@ -174,6 +205,21 @@
     <div class="conn-pill"><span class="conn-dot" id="connDot"></span><span id="connText">Offline</span></div>
   </div>
 
+  <!-- Live activity from ANY connected device (phone calls, other tabs) —
+       connects automatically, independent of the Start Protection button. -->
+  <div class="monitor-panel">
+    <h2>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" stroke="#7c93ff" stroke-width="1.8"/><path d="M12 7 V12 L15.5 14.5" stroke="#7c93ff" stroke-width="1.8" stroke-linecap="round"/></svg>
+      Live activity — all devices
+      <span class="conn-dot" id="monDot" style="margin-left:auto"></span>
+    </h2>
+    <div class="monitor-sub">Every call the brain is analyzing right now, including your phone —
+      no need to press Start Protection here to see it.</div>
+    <div class="sessions" id="sessions">
+      <div class="monitor-empty" id="sessionsEmpty">No active sessions. Waiting for a call or test to begin…</div>
+    </div>
+  </div>
+
   <div id="statusCard" class="status safe">
     <div class="ring-wrap">
       <div class="ring" id="ring"></div>
@@ -183,8 +229,8 @@
       </svg>
     </div>
     <div class="risk-label" id="riskLabel">STANDBY</div>
-    <div class="risk-sub" id="riskSub">Start protection and speak — the system transcribes,
-      classifies and raises alerts in about three seconds.</div>
+    <div class="risk-sub" id="riskSub">This device's own microphone test. Start protection and speak —
+      the system transcribes, classifies and raises alerts in about three seconds.</div>
     <div class="scam-type" id="scamType"></div>
     <div class="wave" id="wave"></div>
   </div>
@@ -192,7 +238,7 @@
   <div class="controls">
     <button class="btn btn-primary" id="startBtn">
       <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 a3.5 3.5 0 0 1 3.5 3.5 V11 a3.5 3.5 0 0 1-7 0 V6.5 A3.5 3.5 0 0 1 12 3 Z M5.5 11 a6.5 6.5 0 0 0 13 0 M12 17.5 V21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-      Start Protection
+      Start Protection (this device's mic)
     </button>
     <button class="btn btn-stop" id="stopBtn">
       <svg viewBox="0 0 24 24" fill="none"><rect x="6" y="6" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.9"/></svg>
@@ -204,11 +250,11 @@
 
   <div class="grid">
     <div class="panel">
-      <h2>Live transcript</h2>
+      <h2>Live transcript (this tab)</h2>
       <div id="transcript"><span class="placeholder">Audio transcription will appear here.</span></div>
     </div>
     <div class="panel">
-      <h2>Model assessment</h2>
+      <h2>Model assessment (this tab)</h2>
       <div class="prob-row"><label>Safe</label>
         <div class="prob-track"><div class="prob-fill p-safe" id="pSafe"></div></div>
         <span class="prob-val" id="vSafe">—</span></div>
@@ -270,7 +316,6 @@ function downsampleTo16k(f32, srcRate) {
 }
 
 function paintWave(f32) {
-  // RMS of the packet drives a scrolling bar pattern
   let sum = 0;
   for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
   const rms = Math.sqrt(sum / f32.length);
@@ -314,7 +359,7 @@ async function start() {
     $('alerts').innerHTML = '';
     $('scamType').style.display = 'none';
     $('ring').classList.add('sweep');
-    setRisk('safe', 'Listening. Conversation appears normal so far.');
+    setRisk('safe', "This device's microphone. Conversation appears normal so far.");
     $('riskLabel').textContent = 'MONITORING';
   } catch (err) {
     $('connText').textContent = 'Error: ' + err.message;
@@ -361,7 +406,7 @@ function handle(msg) {
       $('transcript').scrollTop = $('transcript').scrollHeight;
     }
     const subs = {
-      safe: 'Conversation appears normal.',
+      safe: "This device's microphone. Conversation appears normal.",
       suspicious: 'Caution — this caller is showing known scam behaviour.',
       danger: 'Do not share any information or transfer money. Consider ending this call.' };
     setRisk(msg.risk, subs[msg.risk]);
@@ -405,6 +450,78 @@ function beep() {
 
 $('startBtn').onclick = start;
 $('stopBtn').onclick = stop;
+
+// ---------------------------------------------------------------- monitor
+// Auto-connects on page load — this is what makes the console a real
+// dashboard: it shows every session (phone calls included), not just
+// whatever this browser tab's own Start Protection button is doing.
+const monSessions = new Map(); // session_id -> {source, risk, transcript, alerts[], closed}
+
+function monRender() {
+  const box = $('sessions');
+  const ids = [...monSessions.keys()].reverse(); // newest first
+  if (ids.length === 0) {
+    box.innerHTML = '<div class="monitor-empty" id="sessionsEmpty">No active sessions. Waiting for a call or test to begin…</div>';
+    return;
+  }
+  box.innerHTML = ids.map(id => {
+    const s = monSessions.get(id);
+    const alertsHtml = s.alerts.slice(-3).map(a =>
+      `<div class="session-alert">${a.title}${a.evidence ? ` — heard: "${a.evidence}"` : ''}</div>`).join('');
+    // Make silence visible instead of an empty card that looks broken —
+    // if several updates in a row carried no transcript, the audio isn't
+    // reaching the AI (usually a speakerphone/mic issue on a real call).
+    let transcriptHtml;
+    if (s.transcript) {
+      transcriptHtml = `<div class="session-transcript">"${s.transcript}"</div>`;
+    } else if (s.silentUpdates >= 3) {
+      transcriptHtml = `<div class="session-transcript" style="color:#f59e0b">` +
+        `No speech detected yet (${s.silentUpdates} chunks of silence) — ` +
+        `check the caller's audio is actually reaching the microphone.</div>`;
+    } else {
+      transcriptHtml = `<div class="session-transcript" style="opacity:.5">Listening…</div>`;
+    }
+    return `<div class="session-card ${s.risk}${s.closed ? ' closed' : ''}">
+      <div class="session-top">
+        <span class="session-source">${s.source}</span>
+        <span class="session-risk ${s.risk}">${s.closed ? 'ENDED · ' : ''}${s.risk.toUpperCase()}</span>
+      </div>
+      ${transcriptHtml}
+      ${s.scamType ? `<div class="session-alert" style="color:#c7d2fe;background:rgba(79,110,247,.1)">Identified: ${s.scamType}</div>` : ''}
+      ${alertsHtml}
+    </div>`;
+  }).join('');
+}
+
+function connectMonitor() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const mws = new WebSocket(`${proto}://${location.host}/ws/monitor`);
+  mws.onopen = () => $('monDot').classList.add('live');
+  mws.onclose = () => { $('monDot').classList.remove('live'); setTimeout(connectMonitor, 2000); };
+  mws.onerror = () => mws.close();
+  mws.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    const id = msg.session_id;
+    if (msg.type === 'session_started') {
+      monSessions.set(id, { source: msg.source, risk: 'safe', transcript: '',
+        silentUpdates: 0, alerts: [], closed: false });
+    } else if (msg.type === 'session_update') {
+      const s = monSessions.get(id) || { source: msg.source, risk: 'safe', transcript: '',
+        silentUpdates: 0, alerts: [], closed: false };
+      s.risk = msg.risk;
+      if (msg.transcript) { s.transcript = msg.transcript; s.silentUpdates = 0; }
+      else { s.silentUpdates = (s.silentUpdates || 0) + 1; }
+      if (msg.scam_type) s.scamType = msg.scam_type;
+      (msg.alerts || []).forEach(a => s.alerts.push(a));
+      monSessions.set(id, s);
+    } else if (msg.type === 'session_ended' || msg.type === 'session_closed') {
+      const s = monSessions.get(id);
+      if (s) { s.risk = msg.risk || s.risk; s.closed = true; monSessions.set(id, s); }
+    }
+    monRender();
+  };
+}
+connectMonitor();
 </script>
 </body>
 </html>

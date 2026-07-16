@@ -76,6 +76,7 @@ class ProtectionService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var speakerWatcher: Runnable? = null
     private var alertNotifId = 100
+    private var silentChunks = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -196,6 +197,23 @@ class ProtectionService : Service() {
             serverUrl = url,
             onAnalysis = { a ->
                 if (overlayVisible) overlay?.setRisk(a.risk, a.scamType)
+                // Live transcript visibility: log what was actually heard so
+                // the user can confirm audio is reaching the brain, instead
+                // of guessing from a risk color alone.
+                if (a.transcript.isNotBlank()) {
+                    silentChunks = 0
+                    EventLog.log(this, "heard: ${a.transcript.take(80)}")
+                } else {
+                    silentChunks++
+                    // ~10s of pure silence while capturing almost always means
+                    // the caller's voice never reached the mic — usually a
+                    // missing speakerphone. Surface it plainly instead of a
+                    // confusing "safe" verdict with no explanation.
+                    if (silentChunks == 4 || (silentChunks > 4 && silentChunks % 8 == 0)) {
+                        EventLog.log(this, "no speech heard for ~${silentChunks * 25 / 10}s " +
+                            "— confirm Speaker is ON so the mic can hear the caller")
+                    }
+                }
                 // Alerts go through BOTH channels: the on-call banner (if the
                 // overlay is up) AND a heads-up notification with sound — so a
                 // warning still lands even when the overlay is blocked or the
@@ -244,12 +262,39 @@ class ProtectionService : Service() {
             return
         }
         val buf = ByteArray(SAMPLE_RATE / 5 * 2) // 200 ms packets
+        // Raw amplitude tracking, independent of the AI pipeline: tells us
+        // whether the mic is capturing ANY real sound level at all, which
+        // narrows "silence" down to either (a) genuinely no audio reaching
+        // the mic — a speaker/OEM-muting problem — or (b) audio IS arriving
+        // but something downstream (STT/VAD) isn't recognizing it as speech.
+        var peakSinceLog = 0
+        var readsSinceLog = 0
+        var lastLogAt = System.currentTimeMillis()
         try {
             recorder.startRecording()
             while (capturing.get()) {
                 val n = recorder.read(buf, 0, buf.size)
-                if (n > 0) client?.sendAudio(buf, n)
-                else if (n < 0) { Log.w(TAG, "recorder read=$n"); break }
+                if (n > 0) {
+                    client?.sendAudio(buf, n)
+                    var peak = 0
+                    var i = 0
+                    while (i + 1 < n) {
+                        val sample = (buf[i].toInt() and 0xFF) or (buf[i + 1].toInt() shl 8)
+                        val abs = kotlin.math.abs(sample.toShort().toInt())
+                        if (abs > peak) peak = abs
+                        i += 2
+                    }
+                    if (peak > peakSinceLog) peakSinceLog = peak
+                    readsSinceLog++
+                    if (System.currentTimeMillis() - lastLogAt > 5000) {
+                        val pct = (peakSinceLog * 100 / 32767)
+                        EventLog.log(this, "mic level: peak=$pct% over $readsSinceLog reads " +
+                            if (pct < 2) "— essentially silent, mic isn't hearing the caller"
+                            else if (pct < 8) "— very quiet, may be too faint to transcribe"
+                            else "— audio is present")
+                        peakSinceLog = 0; readsSinceLog = 0; lastLogAt = System.currentTimeMillis()
+                    }
+                } else if (n < 0) { Log.w(TAG, "recorder read=$n"); break }
             }
         } catch (e: Exception) {
             Log.e(TAG, "capture failed", e)
@@ -259,15 +304,19 @@ class ProtectionService : Service() {
         }
     }
 
-    /** VOICE_RECOGNITION first (works better during calls on many OEMs),
-     *  MIC as fallback; verify each actually initialized. */
+    /** MIC first: Samsung and some other OEMs specifically attenuate/mute
+     *  VOICE_RECOGNITION during an active call as an anti-eavesdropping
+     *  measure, which silently produces near-empty audio even with speaker
+     *  on — confirmed by real-device testing here. Plain MIC is the more
+     *  "raw" source and less likely to have that OEM-specific suppression.
+     *  VOICE_RECOGNITION remains as a fallback for devices where it's fine. */
     @Suppress("MissingPermission")
     private fun createRecorder(): AudioRecord? {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
         )
         for (source in sources) {
             try {
@@ -275,7 +324,9 @@ class ProtectionService : Service() {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                     maxOf(minBuf, SAMPLE_RATE))
                 if (r.state == AudioRecord.STATE_INITIALIZED) {
+                    val name = if (source == MediaRecorder.AudioSource.MIC) "MIC" else "VOICE_RECOGNITION"
                     Log.i(TAG, "audio source $source initialized")
+                    EventLog.log(this, "audio source: $name")
                     return r
                 }
                 r.release()
@@ -294,15 +345,32 @@ class ProtectionService : Service() {
         for (delay in longArrayOf(0, 500, 1500, 3000)) {
             main.postDelayed({ if (capturing.get()) trySpeakerOn() }, delay)
         }
+        var hintTicks = 0
         val watcher = object : Runnable {
             override fun run() {
                 if (!capturing.get()) return
                 if (isSpeakerOn()) {
+                    hintTicks = 0
                     if (overlayVisible) overlay?.setHint(null)
                 } else {
                     trySpeakerOn()
-                    if (!isSpeakerOn() && overlayVisible) {
-                        overlay?.setHint("Turn on Speaker so AlertSphere can hear the caller")
+                    if (!isSpeakerOn()) {
+                        hintTicks++
+                        if (overlayVisible) {
+                            val msg = if (hintTicks >= 5)
+                                "Still can't hear the caller — TAP Speaker now"
+                            else "Turn on Speaker so AlertSphere can hear the caller"
+                            overlay?.setHint(msg)
+                            // Re-vibrate every ~6s while unresolved — a hint the
+                            // user can silently miss otherwise, and without
+                            // speaker the mic hears nothing at all.
+                            if (hintTicks % 3 == 1) overlay?.pulseHint()
+                        }
+                        if (hintTicks == 3) {
+                            EventLog.log(this@ProtectionService,
+                                "speaker still OFF after 6s — this OEM may block " +
+                                "auto-enable; tap Speaker manually on the call screen")
+                        }
                     }
                 }
                 main.postDelayed(this, 2000)
@@ -353,6 +421,7 @@ class ProtectionService : Service() {
      *  (and its call-state listener) stays alive for the next call. */
     private fun stopProtection() {
         armed = false
+        silentChunks = 0
         if (!capturing.getAndSet(false) && overlay == null) return
         Log.i(TAG, "call ended — protection OFF")
         EventLog.log(this, "call ENDED — protection off")
