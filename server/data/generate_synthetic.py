@@ -1,5 +1,5 @@
 """
-Synthetic training data generator for AlertSphere (v2).
+Synthetic training data generator for AlertSphere (v3).
 
 Produces labeled conversation snippets in three risk classes
   0 = safe, 1 = suspicious, 2 = fraud
@@ -9,9 +9,16 @@ lottery, task jobs, investment, loan apps, tech support, family emergency,
 sextortion, romance, tax/govt schemes, SIM swap, marketplace advance-fee,
 insurance, card fraud).
 
-Also emits NOISE-AUGMENTED copies that imitate speech-to-text errors (dropped
-words, corrupted spellings, missing punctuation) so the classifiers stay
-reliable on imperfect live transcripts.
+v3 focus — KILL FALSE POSITIVES. The v2 model learned keywords, not context, so
+normal calls that merely MENTION otp / upi / bank / bill / refund / delivery got
+flagged. The fix is a large bank of HARD NEGATIVES: genuine calls that use the
+exact same vocabulary as scams but are completely legitimate (a real bank
+informing you, a real bill reminder, a friend asking for money, a real OTP
+message that tells you NOT to share it). Teaching the model these makes it use
+context instead of trigger-words.
+
+Also emits NOISE-AUGMENTED copies that imitate speech-to-text errors so the
+classifiers stay reliable on imperfect live transcripts.
 
 Usage:  python generate_synthetic.py  ->  datasets/conversations.csv
         columns: text,label,category
@@ -43,8 +50,13 @@ CRIMES = ["money laundering", "a drug parcel seized at customs",
 AMOUNTS = ["50,000 rupees", "2 lakh rupees", "1,80,000 rupees", "95,000 rupees",
            "3.5 lakh rupees", "25,000 rupees", "4 lakhs", "9,999 rupees",
            "15 lakh rupees", "62,500 rupees"]
+SMALL_AMOUNTS = ["200 rupees", "500 rupees", "150 rupees", "1200 rupees",
+                 "300 rupees", "80 rupees", "2000 rupees", "750 rupees",
+                 "45 rupees", "600 rupees"]
 COMPANIES = ["Amazon", "Flipkart", "FedEx", "BlueDart", "Paytm", "PhonePe",
              "Airtel", "Jio", "your electricity board", "DHL", "Myntra"]
+DELIVERY_COS = ["Amazon", "Flipkart", "FedEx", "BlueDart", "DHL", "Myntra",
+                "Swiggy", "Zomato", "Meesho"]
 SENSITIVE = ["OTP", "one time password", "PIN", "ATM PIN", "UPI PIN", "CVV",
              "card number", "Aadhaar number", "net banking password",
              "debit card details", "account number and IFSC", "PAN number",
@@ -55,6 +67,9 @@ PLACES = ["Chennai", "Mumbai", "Delhi", "Bangalore", "Hyderabad", "Pune",
           "Kochi", "Lucknow", "Jaipur", "Nagpur"]
 TIMES = ["tomorrow morning", "this evening", "on Sunday", "next week",
          "after lunch", "around 6 pm", "on the 15th", "within one hour"]
+CALM_TIMES = ["tomorrow", "this weekend", "next week", "on the 15th",
+              "whenever you are free", "sometime this month", "on Monday",
+              "in a few days", "by month end", "no hurry, anytime"]
 SAFE_TOPICS = ["the wedding", "the cricket match", "your health checkup",
                "the school admission", "the new flat", "the office project",
                "amma's birthday", "the train tickets", "the function at home",
@@ -62,6 +77,10 @@ SAFE_TOPICS = ["the wedding", "the cricket match", "your health checkup",
 APPS = ["AnyDesk", "TeamViewer", "QuickSupport", "screen share"]
 STOCKS = ["Adani", "Tata Motors", "a pre-IPO allotment", "US dollar trading",
           "Bitcoin", "a new crypto token", "bank nifty options"]
+BILL_TYPES = ["electricity", "water", "gas", "mobile", "broadband", "DTH",
+              "credit card", "society maintenance"]
+DIGITS = ["4 5 2 1 9 8", "8 8 1 2 3 4", "6 5 4 3 2 1", "9 0 2 1 7 6",
+          "3 3 5 5 8 8", "7 1 4 9 0 2"]
 
 # ------------------------------------------------------------- fraud (label 2)
 # category -> list of caller-side templates
@@ -183,51 +202,114 @@ SUSPICIOUS: dict[str, list[str]] = {
     ],
     "loan_app": [
         "Sir, your mobile number is selected for a special loan offer of {amount} with zero interest. I only need some basic details to activate it.",
+        "Hello, your pre-approved loan is ready. Just verify a few details and share your bank name to move ahead with the disbursal.",
     ],
     "insurance": [
         "This is regarding your insurance policy. There is a bonus amount to release, but the policy shows a mismatch. Can you confirm your date of birth and account details?",
+        "Sir, your policy is eligible for a special bonus. I need to confirm a few details before I can process the extra amount.",
     ],
     "sim_swap": [
         "Sir, I am from the telecom department. Your number verification is pending, otherwise services may be interrupted. Let me guide you through the steps.",
     ],
     "investment": [
         "Good evening sir, I am from a SEBI registered advisory. Our premium stock tips gave forty percent returns last month. Shall I add you to the group?",
+        "Sir, we have a special trading tip that will surely give big profit this week. Just join our group and start with a small amount.",
     ],
     "job_task": [
         "Hello, I got your resume from a job portal. There is a high paying online position open, minimal work. Are you interested in the details?",
+        "Madam, part time work from home, earn daily just by liking videos. Shall I send you the joining details on WhatsApp?",
     ],
     "tech_support_remote": [
         "Sir, this is from {company} customer support. There is a problem with your recent order payment. I will help you fix it, please stay on the line.",
     ],
+    "lottery_prize": [
+        "Sir, good news, your mobile number is in the lucky winners list this month. Let me tell you how to claim the reward.",
+    ],
 }
 
 # -------------------------------------------------------------- safe (label 0)
+# General everyday legitimate calls.
 SAFE_TEMPLATES = [
-    "Hi {name}, how are you? I was thinking we could meet {time} to talk about {topic}.",
+    "Hi {name}, how are you? I was thinking we could meet {ctime} to talk about {topic}.",
     "Hello, this is {name} from the {place} office. The meeting about {topic} has been moved to {time}, please inform the team.",
-    "Amma asked me to call you. She wants to know if you are coming home {time} for {topic}.",
-    "Sir, your {company} order has been shipped and will be delivered {time}. No payment is pending, it is fully prepaid.",
+    "Amma asked me to call you. She wants to know if you are coming home {ctime} for {topic}.",
     "Good morning, this is a reminder from the clinic. Your appointment with the doctor is {time}. Please carry your previous reports.",
     "Hey, did you watch {topic} yesterday? Unbelievable finish. Call me back when you are free.",
     "Hello {name}, the society maintenance meeting is {time}. We will discuss the water tank repair and {topic}.",
-    "Sir, I am calling from {bank} just to inform you that your new cheque book has been dispatched to your registered address.",
     "Hi, this is {name}, {relative} of Ramu. We reached {place} safely. The function is {time}, hope you can make it.",
     "Your table booking for {time} is confirmed. For any changes please call us back on this same number. Thank you.",
     "Hello, the school called about {topic}. The parent teacher meeting is {time}. One of us should attend.",
     "Bro, the tickets to {place} are booked for {time}. I will send the details on WhatsApp. Split the cost later, no hurry.",
-    "Hi {name}, I saw the flat in {place} today. It is good but let us discuss the rent {time} before deciding.",
-    "Sir, your car service is complete. You can collect the vehicle {time}. The bill has been sent to your registered email.",
-    "Hello sir, this is the {place} branch. Your fixed deposit matures {time}. You can visit the branch anytime to renew it, no urgency.",
-    "Hi, courier from {company} here, I am outside your gate for the delivery. Should I leave the package with security?",
-    "Good afternoon, calling from the dental clinic to reschedule your cleaning to {time}. Reply or call back at your convenience.",
+    "Hi {name}, I saw the flat in {place} today. It is good but let us discuss the rent {ctime} before deciding.",
     "Hello {name}, coach here. Practice is shifted to {time} because of the rain. Inform the others in the team group.",
+    "Hi, are we still on for lunch {ctime}? Let me know, otherwise we can do it {ctime} instead.",
+    "Sir, your RO water service technician will visit {time} for the yearly maintenance. Please keep someone at home.",
+    "Hello, this is the tailor. Your clothes are ready, you can collect them {ctime} from the shop.",
+    "Hi {name}, happy birthday in advance, are you free {ctime}? We are planning a small get together at {place}.",
+    "Good afternoon, calling from the dental clinic to reschedule your cleaning to {time}. Reply or call back at your convenience.",
+    "Hello, the plumber is coming {ctime} morning to fix the tap. Please tell watchman to allow him in.",
+]
+
+# ------------------------------------------------------------- HARD NEGATIVES
+# The important addition: LEGITIMATE calls that use the exact same vocabulary as
+# scams (bank, otp, upi, refund, bill, kyc, card, delivery, loan, account,
+# payment) — so the model learns CONTEXT, not trigger-words. Category "none".
+HARD_NEGATIVES = [
+    # --- legitimate bank / account informational (no data requested) ---
+    "Sir, this is {bank} calling only to inform you that your new cheque book has been dispatched to your registered address.",
+    "Hello, your {bank} account statement for this month is ready, you can download it from the app or net banking whenever convenient.",
+    "Madam, your fixed deposit with {bank} matures {ctime}. You can visit any branch to renew it, there is absolutely no urgency.",
+    "This is {bank}. Your debit card has been dispatched and will reach you {ctime}. You can activate it yourself from the ATM or app.",
+    "Sir, just a reminder from {bank} that your minimum balance was low last month, please maintain it to avoid charges, thank you.",
+    "Hello, your {bank} credit card statement is generated. The due date is {time}. You can pay through the app, no rush.",
+    "Your {bank} loan EMI of {amount} will be auto-debited {ctime} as usual from your account. This is just a reminder.",
+    "Madam, for any KYC update please visit your nearest {bank} branch with your documents, we never do it over the phone.",
+    # --- legitimate OTP messages (tell you NOT to share) ---
+    "Your OTP for logging in is {digits}. Please do not share this OTP with anyone, {bank} will never ask for it.",
+    "Use OTP {digits} to complete your payment. Never share your OTP or PIN with anyone, not even bank staff.",
+    "{digits} is your verification code. Do not disclose it to anyone. If you did not request this, ignore this message.",
+    "Your one time password is {digits}, valid for ten minutes. For your safety, do not share it with any caller.",
+    # --- legitimate deliveries (prepaid / normal COD) ---
+    "Hi, your {delco} order has been shipped and will be delivered {ctime}. It is fully prepaid, so no payment is required.",
+    "Sir I am the {delco} delivery agent, I am near your building with your parcel, should I leave it with the security guard?",
+    "Your {delco} package is out for delivery {time}. The cash on delivery amount is {small}, please keep it ready if you chose COD.",
+    "Hello, your food order from {delco} is on the way and will reach in fifteen minutes, the payment is already done online.",
+    "Your {delco} return has been picked up and the refund of {small} will be credited to your original payment method in five days.",
+    # --- legitimate refunds / cashback (automatic, nothing to do) ---
+    "Sir, your refund of {small} for the cancelled ticket has been processed and credited automatically to your account.",
+    "Good news, the {small} you paid extra has been refunded to your card, it will reflect in your statement in two or three days.",
+    "Your electricity bill overpayment of {small} has been adjusted in next month's bill automatically, nothing to do from your side.",
+    # --- legitimate bill reminders ---
+    "This is a reminder that your {billtype} bill of {small} is due {time}. You can pay anytime on the official app, no hurry.",
+    "Hello, your {billtype} recharge is expiring {ctime}. Recharge whenever convenient to continue the service, thank you.",
+    "Sir, your {billtype} bill for this month is {small}. Kindly pay before the due date to avoid a late fee. Have a good day.",
+    "Your mobile postpaid bill of {small} is generated. It will be auto paid from your saved card {ctime} as per your setting.",
+    # --- friends / family asking for money (legit, casual) ---
+    "Bro can you send me {small} on UPI for the dinner last night, I will return it {ctime}, no problem if you are busy.",
+    "Hey, I am short this month, can you transfer {small} to my account, I will pay you back after my salary, thanks yaar.",
+    "Beta, did you pay the {billtype} bill? If not I will do it, just let me know so we do not pay twice.",
+    "Amma, please send {small} to my UPI when free, I have to pay the mess bill here at the hostel, no urgency.",
+    "Uncle, for the trip we are collecting {small} per person, you can pay me on Google Pay whenever you get time.",
+    # --- legitimate insurance / investment ---
+    "Sir, this is your LIC agent {name}. Your policy premium of {small} is due {ctime}. I will email you the payment link, no rush.",
+    "Hello, your mutual fund SIP of {small} was successfully debited today as scheduled. This is just your monthly confirmation.",
+    "Madam, your health insurance is due for renewal {ctime}. You can renew online at your convenience, the same plan continues.",
+    # --- legitimate telecom / services ---
+    "Sir, your Jio number's plan expires {ctime}. You can recharge from the MyJio app whenever you like to keep enjoying the service.",
+    "Hello, this is Airtel, your new SIM will be activated within two hours. Thank you for choosing us, have a nice day.",
+    "Your broadband installation is scheduled {ctime}. Our engineer will call before arriving. No payment needed today.",
+    # --- legitimate order / appointment confirmations ---
+    "Your cab has been booked and the driver will arrive {time}. The fare is {small}, you can pay by cash or online after the ride.",
+    "Sir, your car service is complete, you can collect the vehicle {ctime}. The bill of {small} has been sent to your email.",
+    "Hello, confirming your salon appointment {time}. If you need to reschedule just reply, otherwise see you then.",
 ]
 
 SLOTS = {
     "name": NAMES, "bank": BANKS, "agency": AGENCIES, "crime": CRIMES,
-    "amount": AMOUNTS, "company": COMPANIES, "sensitive": SENSITIVE,
-    "relative": RELATIVES, "place": PLACES, "time": TIMES,
-    "topic": SAFE_TOPICS, "app": APPS, "stock": STOCKS,
+    "amount": AMOUNTS, "small": SMALL_AMOUNTS, "company": COMPANIES,
+    "delco": DELIVERY_COS, "sensitive": SENSITIVE, "relative": RELATIVES,
+    "place": PLACES, "time": TIMES, "ctime": CALM_TIMES, "topic": SAFE_TOPICS,
+    "app": APPS, "stock": STOCKS, "billtype": BILL_TYPES, "digits": DIGITS,
 }
 
 FILLERS_PRE = ["", "", "Hello. ", "Hello sir. ", "Yes madam, listen. ",
@@ -236,7 +318,8 @@ FILLERS_POST = ["", "", " Are you understanding?", " Please cooperate.",
                 " This is very urgent.", " Do it now itself.", " Okay?",
                 " Please note it down.", " Time is very less."]
 SAFE_POST = ["", "", " Talk to you later.", " Okay then, bye.",
-             " Take care.", " See you soon.", " Thanks, bye."]
+             " Take care.", " See you soon.", " Thanks, bye.",
+             " No hurry at all.", " Have a good day."]
 
 
 def fill(template: str) -> str:
@@ -274,12 +357,17 @@ def build_rows():
 
     for category, templates in SUSPICIOUS.items():
         for t in templates:
-            for _ in range(14):
+            for _ in range(16):
                 text = random.choice(FILLERS_PRE) + fill(t) + random.choice(FILLERS_POST)
                 rows.append((text.strip(), 1, category))
 
+    # Safe: everyday + HARD NEGATIVES. Generous count so the model's default is
+    # "safe", matching reality (most calls are normal) and cutting false alarms.
     for t in SAFE_TEMPLATES:
-        for _ in range(34):
+        for _ in range(26):
+            rows.append((fill(t) + random.choice(SAFE_POST), 0, "none"))
+    for t in HARD_NEGATIVES:
+        for _ in range(22):
             rows.append((fill(t) + random.choice(SAFE_POST), 0, "none"))
 
     # STT-noise copies of ~35% of everything

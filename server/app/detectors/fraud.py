@@ -22,6 +22,13 @@ TYPE_PATH = MODELS_DIR / "scamtype_clf.joblib"
 
 LABELS = {0: "safe", 1: "suspicious", 2: "fraud"}
 
+# Decision thresholds (safe-by-default). A call is only called fraud when the
+# calibrated model is genuinely confident, and only suspicious when the total
+# risk mass is meaningful — otherwise it stays safe. This is the main lever
+# against false alarms on normal calls that happen to mention money/bank/OTP.
+T_FRAUD = 0.55   # P(fraud) needed to raise DANGER from the model alone
+T_RISK = 0.50    # P(suspicious)+P(fraud) needed to raise SUSPICIOUS
+
 # Human-readable name + targeted advice for every scam category the type
 # classifier can emit. Shown directly in alerts.
 TYPE_INFO: dict[str, dict] = {
@@ -150,16 +157,31 @@ class FraudClassifier:
                     "probs": {"safe": 1.0, "suspicious": 0.0, "fraud": 0.0},
                     "stages": [], "scam_type": None, "scam_type_conf": 0.0}
         vec = self._embedder.encode([text], normalize_embeddings=True)
-        probs = self._clf.predict_proba(vec)[0]
-        label_id = int(probs.argmax())
-        stages = self.stages(text)
+        raw = self._clf.predict_proba(vec)[0]
+        # Map by actual class ids so ordering is never assumed.
+        probs = {int(c): float(raw[i]) for i, c in enumerate(self._clf.classes_)}
+        psafe = probs.get(0, 0.0)
+        psus = probs.get(1, 0.0)
+        pfr = probs.get(2, 0.0)
 
-        # Stage-aware bump: multiple manipulation stages are strong evidence
-        # even when the classifier hesitates on out-of-distribution phrasing.
-        if len(stages) >= 2 and label_id == 0:
-            label_id = 1
-        if len(stages) >= 3:
+        # Safe-by-default decision rule (see T_FRAUD / T_RISK above).
+        if pfr >= T_FRAUD:
             label_id = 2
+        elif (psus + pfr) >= T_RISK:
+            label_id = 1
+        else:
+            label_id = 0
+
+        stages = self.stages(text)
+        # Stage assist — corroborated and gentle. Manipulation-stage regexes are
+        # broad, so they only nudge when the model is NOT already confidently
+        # safe, and only escalate to fraud with real model agreement. This stops
+        # a couple of stray regex hits on a normal call from forcing an alarm.
+        if psafe < 0.60:
+            if len(stages) >= 2 and label_id == 0:
+                label_id = 1
+            if len(stages) >= 3 and pfr >= 0.30 and label_id < 2:
+                label_id = 2
 
         scam_type, type_conf = None, 0.0
         if label_id >= 1 and self._type_clf is not None:
@@ -172,7 +194,8 @@ class FraudClassifier:
         return {
             "label": LABELS[label_id],
             "label_id": label_id,
-            "probs": {LABELS[i]: round(float(p), 3) for i, p in enumerate(probs)},
+            "probs": {"safe": round(psafe, 3), "suspicious": round(psus, 3),
+                      "fraud": round(pfr, 3)},
             "stages": stages,
             "scam_type": scam_type,
             "scam_type_conf": type_conf,

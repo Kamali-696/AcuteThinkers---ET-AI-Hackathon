@@ -168,11 +168,14 @@ class ProtectionService : Service() {
      *  Uses the last known address immediately if we have one, otherwise scans
      *  the Wi-Fi for the server. A background watchdog keeps it healthy. */
     private fun startLink() {
-        if (client?.isConnected() == true) { scheduleLinkWatch(); return }
+        scheduleLinkWatch()
+        // Idempotent: once a client exists it manages its own reconnection (and
+        // the watchdog re-discovers if the address goes stale), so repeated
+        // calls from onStartCommand/onResume don't thrash the connection.
+        if (client != null) return
         disconnectedSince = System.currentTimeMillis()
         val stored = storedUrl()
         if (stored != null) connectTo(stored) else discoverThenConnect()
-        scheduleLinkWatch()
     }
 
     /** Open a fresh persistent link to a specific server URL. */

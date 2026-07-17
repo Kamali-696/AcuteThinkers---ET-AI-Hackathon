@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark app theme so the window background matches the Compose UI and there
+         is no white flash on launch; status/navigation bars blend in. -->
+    <style name="Theme.AlertSphere" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/as_bg</item>
+        <item name="android:statusBarColor">@color/as_bg</item>
+        <item name="android:navigationBarColor">@color/as_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

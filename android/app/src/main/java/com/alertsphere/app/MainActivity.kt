@@ -1,14 +1,18 @@
 package com.alertsphere.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -18,16 +22,26 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.alertsphere.app.service.ProtectionService
+import com.alertsphere.app.sms.OnDeviceSms
+import com.alertsphere.app.sms.Sms
+import com.alertsphere.app.sms.SmsInbox
 import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------- palette
@@ -44,6 +58,41 @@ private val Accent2 = Color(0xFF7C93FF)
 private val Safe = Color(0xFF10B981)
 private val Warn = Color(0xFFF59E0B)
 private val Danger = Color(0xFFEF4444)
+
+// ---------------------------------------------------------------- nav icons
+// Drawn (no image assets, no emoji) so the bottom bar matches the brand.
+private fun DrawScope.drawShieldIcon(color: Color) {
+    val w = size.width; val h = size.height
+    val p = Path().apply {
+        moveTo(w * 0.5f, h * 0.06f)
+        lineTo(w * 0.86f, h * 0.22f)
+        lineTo(w * 0.86f, h * 0.5f)
+        cubicTo(w * 0.86f, h * 0.76f, w * 0.7f, h * 0.9f, w * 0.5f, h * 0.96f)
+        cubicTo(w * 0.3f, h * 0.9f, w * 0.14f, h * 0.76f, w * 0.14f, h * 0.5f)
+        lineTo(w * 0.14f, h * 0.22f)
+        close()
+    }
+    drawPath(p, color, style = Stroke(width = w * 0.085f))
+    drawLine(color, Offset(w * 0.33f, h * 0.5f), Offset(w * 0.46f, h * 0.63f),
+        strokeWidth = w * 0.085f, cap = StrokeCap.Round)
+    drawLine(color, Offset(w * 0.46f, h * 0.63f), Offset(w * 0.68f, h * 0.37f),
+        strokeWidth = w * 0.085f, cap = StrokeCap.Round)
+}
+
+private fun DrawScope.drawEnvelopeIcon(color: Color) {
+    val w = size.width; val h = size.height
+    val sw = w * 0.08f
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(w * 0.12f, h * 0.24f),
+        size = Size(w * 0.76f, h * 0.52f),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.09f, w * 0.09f),
+        style = Stroke(width = sw))
+    drawLine(color, Offset(w * 0.15f, h * 0.29f), Offset(w * 0.5f, h * 0.54f),
+        strokeWidth = sw, cap = StrokeCap.Round)
+    drawLine(color, Offset(w * 0.85f, h * 0.29f), Offset(w * 0.5f, h * 0.54f),
+        strokeWidth = sw, cap = StrokeCap.Round)
+}
 
 /**
  * Two states:
@@ -113,6 +162,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var nav by remember { mutableStateOf(0) }
         val allDone = SetupChecker.allGranted(this)
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Column(
@@ -124,11 +174,64 @@ class MainActivity : ComponentActivity() {
                 TopBar(allDone, link)
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = PanelLine, thickness = 1.dp)
-                Spacer(Modifier.height(16.dp))
-                if (allDone) Console(link, evTick) else SetupWizard()
+                if (allDone) {
+                    Spacer(Modifier.height(14.dp))
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (nav) {
+                            0 -> Console(link, evTick)
+                            else -> MessagesTab()
+                        }
+                    }
+                    BottomNav(nav) { nav = it }
+                } else {
+                    Spacer(Modifier.height(16.dp))
+                    SetupWizard()
+                }
             }
         }
     }
+
+    @Composable
+    private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
+        val items = listOf("Protection", "Messages")
+        Column {
+            HorizontalDivider(color = PanelLine, thickness = 1.dp)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items.forEachIndexed { i, label ->
+                    val on = i == selected
+                    val tint = if (on) Accent2 else TextMuted
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(i) }
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Canvas(Modifier.size(22.dp)) {
+                            if (i == 0) drawShieldIcon(tint) else drawEnvelopeIcon(tint)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(label, color = tint, fontSize = 11.sp,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Request READ_SMS on demand (not part of core call-protection setup). */
+    private fun requestSms() {
+        ActivityCompat.requestPermissions(
+            this, arrayOf(Manifest.permission.READ_SMS), 200)
+    }
+
+    private fun smsGranted(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.READ_SMS) ==
+            PackageManager.PERMISSION_GRANTED
 
     /** Snapshot of the guardian's live connection state for the UI. */
     private data class LinkView(
@@ -162,7 +265,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    fun TopBar(allDone: Boolean, link: LinkView) {
+    private fun TopBar(allDone: Boolean, link: LinkView) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             LogoMark(36)
             Spacer(Modifier.width(12.dp))
@@ -242,7 +345,7 @@ class MainActivity : ComponentActivity() {
 
     // ---------------------------------------------------------------- console
     @Composable
-    fun Console(link: LinkView, evTick: Int) {
+    private fun Console(link: LinkView, evTick: Int) {
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
@@ -475,6 +578,196 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.width(8.dp))
                         Text(it, color = TextMuted, fontSize = 12.sp, lineHeight = 19.sp)
                     }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- messages
+    @Composable
+    private fun MessagesTab() {
+        val granted = remember(refresh) { smsGranted() }
+
+        val messages = remember { mutableStateOf<List<Sms>>(emptyList()) }
+        val loading = remember { mutableStateOf(false) }
+        val error = remember { mutableStateOf<String?>(null) }
+        val loadedOnce = remember { mutableStateOf(false) }
+
+        fun scan() {
+            if (!smsGranted()) return
+            loading.value = true; error.value = null
+            Thread {
+                // Fully on-device: the message text never leaves the phone.
+                OnDeviceSms.ensureLoaded(this@MainActivity)
+                val list = SmsInbox.read(this@MainActivity, 80)
+                if (OnDeviceSms.ready) list.forEach { OnDeviceSms.classify(it) }
+                runOnUiThread {
+                    loading.value = false
+                    error.value = if (OnDeviceSms.ready) null
+                                  else "Spam model missing from this build — rebuild the app."
+                    messages.value = list.toList()
+                    loadedOnce.value = true
+                }
+            }.start()
+        }
+
+        val filter = remember { mutableStateOf(0) }  // 0 all, 1 fraud, 2 spam, 3 safe
+
+        LaunchedEffect(granted) { if (granted && !loadedOnce.value) scan() }
+
+        Column(Modifier.fillMaxSize()) {
+            if (!granted) {
+                MessagesPermissionCard { requestSms() }
+            } else {
+                val all = messages.value
+                val fraud = all.count { it.label == "fraud" }
+                val spam = all.count { it.label == "spam" }
+                val safe = all.count { it.label == "ham" }
+
+                // header: title + rescan
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("INBOX PROTECTION", color = TextMuted, fontSize = 10.sp,
+                            letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            if (loading.value) "Scanning your messages…"
+                            else "${all.size} scanned on this phone · private",
+                            color = TextSoft, fontSize = 12.5.sp)
+                    }
+                    Button(
+                        onClick = { scan() }, enabled = !loading.value,
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text(if (loading.value) "Scanning…" else "Rescan", fontSize = 12.5.sp) }
+                }
+                error.value?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = Danger, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+
+                // filter chips with live counts
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val chips = listOf(
+                        Triple("All", all.size, Accent2),
+                        Triple("Fraud", fraud, Danger),
+                        Triple("Spam", spam, Warn),
+                        Triple("Safe", safe, Safe))
+                    chips.forEachIndexed { i, (label, count, color) ->
+                        SmsFilterChip(Modifier.weight(1f), label, count, color,
+                            filter.value == i) { filter.value = i }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                val shown = when (filter.value) {
+                    1 -> all.filter { it.label == "fraud" }
+                    2 -> all.filter { it.label == "spam" }
+                    3 -> all.filter { it.label == "ham" }
+                    else -> all
+                }
+                if (shown.isEmpty()) {
+                    Text(
+                        if (loading.value) "Scanning…"
+                        else if (all.isEmpty()) "No messages to show yet."
+                        else "Nothing in this category.",
+                        color = TextMuted, fontSize = 12.5.sp)
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        items(shown) { m -> SmsRow(m) }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SmsFilterChip(
+        modifier: Modifier, label: String, count: Int, color: Color,
+        on: Boolean, onClick: () -> Unit,
+    ) {
+        Box(
+            modifier
+                .clip(RoundedCornerShape(99.dp))
+                .background(if (on) color.copy(alpha = .16f) else Panel2)
+                .border(1.dp, if (on) color.copy(alpha = .5f) else PanelLine,
+                    RoundedCornerShape(99.dp))
+                .clickable(onClick = onClick)
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("$label $count", color = if (on) color else TextMuted,
+                fontSize = 11.5.sp,
+                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+        }
+    }
+
+    @Composable
+    private fun MessagesPermissionCard(onEnable: () -> Unit) {
+        Card(
+            Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            border = androidx.compose.foundation.BorderStroke(1.dp, PanelLine),
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Text("SCAN YOUR MESSAGES FOR SPAM & FRAUD", color = TextMuted,
+                    fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(10.dp))
+                Text("AlertSphere can read your SMS inbox and flag phishing, fake-KYC, " +
+                    "lottery, refund and loan scams — with a clear reason for each. " +
+                    "Everything runs on your phone: message text never leaves the " +
+                    "device and no internet is needed.",
+                    color = TextSoft, fontSize = 13.sp, lineHeight = 19.sp)
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = onEnable, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("Enable message scanning", fontSize = 13.5.sp) }
+            }
+        }
+    }
+
+    @Composable
+    private fun SmsRow(m: Sms) {
+        val (badgeColor, badgeText) = when (m.label) {
+            "fraud" -> Danger to "FRAUD"
+            "spam" -> Warn to "SPAM"
+            "ham" -> Safe to "SAFE"
+            else -> TextMuted to "…"
+        }
+        val risky = m.label == "fraud" || m.label == "spam"
+        Card(
+            Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Panel),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp, if (risky) badgeColor.copy(alpha = .4f) else PanelLine),
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.sender, color = TextPrimary, fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp, modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(
+                        Modifier
+                            .background(badgeColor.copy(alpha = .16f), RoundedCornerShape(99.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(badgeText, color = badgeColor, fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(m.body, color = TextSoft, fontSize = 12.5.sp, lineHeight = 17.sp,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (risky) m.reason?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = badgeColor, fontSize = 11.5.sp, lineHeight = 15.sp)
                 }
             }
         }

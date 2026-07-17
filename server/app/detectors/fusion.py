@@ -56,15 +56,22 @@ class CallSession:
         detections = self.sensitive.detect(window)
         verdict = self.fraud.classify(window)
 
-        # --- fuse into a risk level
-        new_risk = "safe"
+        # --- fuse into a risk level (DANGER needs corroboration, not a lone
+        # weak signal). The classifier calling "fraud", or a high-precision
+        # RULES-layer demand (OTP/PIN/CVV/… explicitly asked for), each justify
+        # DANGER. An embedding-only demand match is softer -> SUSPICIOUS only.
+        candidate = "safe"
         if verdict["label"] == "suspicious":
-            new_risk = "suspicious"
-        if verdict["label"] == "fraud" or detections:
-            new_risk = "danger"
+            candidate = "suspicious"
+        if verdict["label"] == "fraud":
+            candidate = "danger"
+        for d in detections:
+            level = "danger" if d.get("layer") == "rules" else "suspicious"
+            if RISK_ORDER[level] > RISK_ORDER[candidate]:
+                candidate = level
         # escalation-only
-        if RISK_ORDER[new_risk] > RISK_ORDER[self.risk]:
-            self.risk = new_risk
+        if RISK_ORDER[candidate] > RISK_ORDER[self.risk]:
+            self.risk = candidate
 
         # --- build alerts, but only for NEW findings (no repeat spam)
         alerts = []

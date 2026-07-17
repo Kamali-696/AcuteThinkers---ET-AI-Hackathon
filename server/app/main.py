@@ -42,11 +42,13 @@ from pathlib import Path
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from . import discovery, mic
 from .detectors.fraud import TYPE_INFO, FraudClassifier
 from .detectors.fusion import CallSession
 from .detectors.sensitive import SensitiveDetector
+from .detectors.sms import SmsClassifier
 from .stt import SAMPLE_RATE, SpeechToText
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -60,6 +62,7 @@ CHUNK_SAMPLES = int(SAMPLE_RATE * CHUNK_SECONDS)
 stt = SpeechToText(model_size="small")
 sensitive = SensitiveDetector()
 fraud = FraudClassifier()
+sms = SmsClassifier()
 
 # ---------------------------------------------------------------- monitor
 # Every browser tab open on the console auto-subscribes here (no button
@@ -180,6 +183,12 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(stt.load)
     await asyncio.to_thread(sensitive.load)
     await asyncio.to_thread(fraud.load, sensitive._model)  # share the embedder
+    try:
+        await asyncio.to_thread(sms.load, sensitive._model)
+        log.info("SMS spam classifier loaded.")
+    except FileNotFoundError:
+        log.warning("SMS model not found — run training/train_sms.py. "
+                    "/sms/classify will be unavailable until then.")
     log.info("All models loaded. AlertSphere brain is live.")
     # Verify the laptop mic can actually capture — this is the whole
     # detection input now, so fail loudly at startup rather than silently
@@ -209,7 +218,7 @@ async def index():
     return FileResponse(WEB_DIR / "index.html")
 
 
-SERVER_VERSION = "3.0-laptop-ears"
+SERVER_VERSION = "4.0-ml-sms"
 
 
 @app.get("/health")
@@ -220,7 +229,31 @@ async def health():
     return {"status": "ok", "version": SERVER_VERSION, "phone_channel": True,
             "stt": stt._model is not None,
             "fraud_clf": fraud._clf is not None,
+            "sms_clf": sms.ready,
             "listening": listener.running}
+
+
+# ---------------------------------------------------------------- SMS spam
+class SmsIn(BaseModel):
+    id: str | None = None
+    sender: str | None = None
+    body: str
+
+
+class SmsBatchIn(BaseModel):
+    messages: list[SmsIn]
+
+
+@app.post("/sms/classify")
+async def sms_classify(batch: SmsBatchIn):
+    """Classify a batch of SMS as ham / spam / fraud with an explainable reason.
+    The phone reads its own inbox and sends the message bodies here; nothing is
+    stored server-side."""
+    if not sms.ready:
+        return {"error": "sms model not loaded", "results": []}
+    msgs = [{"id": m.id, "sender": m.sender, "body": m.body} for m in batch.messages]
+    results = await asyncio.to_thread(sms.classify_batch, msgs)
+    return {"results": results}
 
 
 @app.websocket("/ws/monitor")

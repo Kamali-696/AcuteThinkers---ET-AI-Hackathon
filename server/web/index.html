@@ -178,6 +178,32 @@
   @keyframes corePulse { 50% { transform:scale(.8); } }
   .loader p { color:var(--muted); font-size:13px; letter-spacing:.06em; }
 
+  /* ---------- SMS spam check ---------- */
+  .sms-panel { margin-top:16px; }
+  .sms-sub { color:var(--muted); font-size:12px; margin-bottom:12px; }
+  #smsInput { width:100%; min-height:74px; resize:vertical; background:var(--panel2);
+              border:1px solid var(--line); border-radius:12px; color:var(--text);
+              padding:12px 14px; font-size:13.5px; line-height:1.5;
+              font-family:inherit; }
+  #smsInput:focus { outline:none; border-color:var(--accent); }
+  .sms-actions { display:flex; gap:10px; margin-top:12px; flex-wrap:wrap; }
+  .sms-chip { background:var(--panel2); border:1px solid var(--line); color:#aeb8d6;
+              border-radius:99px; padding:6px 12px; font-size:11.5px; cursor:pointer; }
+  .sms-chip:hover { border-color:var(--accent); }
+  .sms-result { margin-top:14px; display:none; border-radius:12px; padding:14px 16px;
+                border:1px solid var(--line); border-left-width:4px; background:var(--panel2); }
+  .sms-result.show { display:block; animation:slideIn .3s ease; }
+  .sms-result.ham { border-left-color:var(--safe); }
+  .sms-result.spam { border-left-color:var(--warn); }
+  .sms-result.fraud { border-left-color:var(--danger); }
+  .sms-verdict { font-size:13px; font-weight:800; letter-spacing:.06em; }
+  .sms-result.ham .sms-verdict { color:var(--safe); }
+  .sms-result.spam .sms-verdict { color:var(--warn); }
+  .sms-result.fraud .sms-verdict { color:var(--danger); }
+  .sms-reason { color:#c6cde0; font-size:12.5px; margin-top:6px; line-height:1.5; }
+  .sms-probs { color:var(--muted); font-size:11.5px; margin-top:8px;
+               font-variant-numeric:tabular-nums; }
+
   .footer { text-align:center; color:var(--muted); font-size:11.5px;
             margin-top:26px; line-height:1.7; }
 </style>
@@ -272,6 +298,22 @@
       <h2 style="margin-top:16px">Detected tactics</h2>
       <div class="tags" id="tags"><span class="tag" style="opacity:.5">none yet</span></div>
     </div>
+  </div>
+
+  <div class="panel sms-panel">
+    <h2>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2.5" stroke="#7c93ff" stroke-width="1.8"/><path d="M4 7 L12 13 L20 7" stroke="#7c93ff" stroke-width="1.8" stroke-linecap="round"/></svg>
+      SMS spam &amp; fraud check
+    </h2>
+    <div class="sms-sub">Paste any text message — the same model that scans the phone's inbox classifies it as safe, spam or fraud, and explains why.</div>
+    <textarea id="smsInput" placeholder="e.g. URGENT: Your SBI account will be BLOCKED today. Update KYC now: sbi-verify.co"></textarea>
+    <div class="sms-actions">
+      <button id="smsBtn" class="btn btn-primary" style="padding:10px 20px;font-size:13.5px">Analyze message</button>
+      <span class="sms-chip" data-fill="URGENT: Your SBI account will be BLOCKED today. Update KYC now: sbi-verify.co">try: fake KYC</span>
+      <span class="sms-chip" data-fill="Congratulations! You WON Rs 25 lakh in the KBC lucky draw. Claim now: rb.gy/win99, pay processing fee first.">try: lottery</span>
+      <span class="sms-chip" data-fill="482190 is your OTP for Amazon login. Do NOT share this OTP with anyone.">try: real OTP</span>
+    </div>
+    <div class="sms-result" id="smsResult"></div>
   </div>
 
   <div class="footer">
@@ -542,6 +584,40 @@ function connectMonitor() {
   };
 }
 connectMonitor();
+
+// ---------------------------------------------------------------- SMS check
+async function checkSms() {
+  const body = $('smsInput').value.trim();
+  const box = $('smsResult');
+  if (!body) { box.className = 'sms-result'; return; }
+  $('smsBtn').disabled = true;
+  $('smsBtn').textContent = 'Analyzing…';
+  try {
+    const resp = await fetch('/sms/classify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ id: '1', body }] }),
+    });
+    const data = await resp.json();
+    const r = (data.results || [])[0];
+    if (!r) throw new Error(data.error || 'no result');
+    const labels = { ham: 'SAFE MESSAGE', spam: 'SPAM', fraud: 'FRAUD' };
+    box.className = 'sms-result show ' + r.label;
+    box.innerHTML =
+      `<div class="sms-verdict">${labels[r.label] || r.label.toUpperCase()}</div>` +
+      (r.reason ? `<div class="sms-reason">${r.reason}</div>` : '') +
+      `<div class="sms-probs">safe ${(r.probs.ham*100).toFixed(0)}% · ` +
+      `spam ${(r.probs.spam*100).toFixed(0)}% · fraud ${(r.probs.fraud*100).toFixed(0)}%</div>`;
+  } catch (e) {
+    box.className = 'sms-result show fraud';
+    box.innerHTML = `<div class="sms-reason">Could not analyze: ${e.message}</div>`;
+  } finally {
+    $('smsBtn').disabled = false;
+    $('smsBtn').textContent = 'Analyze message';
+  }
+}
+$('smsBtn').onclick = checkSms;
+document.querySelectorAll('.sms-chip').forEach(c =>
+  c.onclick = () => { $('smsInput').value = c.dataset.fill; checkSms(); });
 </script>
 </body>
 </html>

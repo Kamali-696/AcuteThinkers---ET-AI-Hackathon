@@ -124,7 +124,26 @@ _PARAPHRASES: list[tuple[str, str]] = [
     ("date of birth", "verify your date of birth and registered mobile for the policy"),
 ]
 _WARNINGS = {item: warning for item, warning, _ in _RULES}
-_EMB_THRESHOLD = 0.62
+# Raised from 0.62: a live legitimate sentence can hit ~0.62 cosine with a
+# paraphrase by coincidence. 0.72 keeps recall on real demands while cutting
+# spurious embedding matches that caused false DANGER alerts.
+_EMB_THRESHOLD = 0.72
+
+# Negation guard: a genuine bank/OTP message SAYS "do NOT share your OTP/PIN".
+# That must not be read as a demand. If a negation sits just before the ask
+# verb, the match is advice, not a request — skip it.
+_NEG = re.compile(
+    r"(do\s*not|don'?t|never|won'?t|will\s*not|cannot|can'?t|no\s+one\s+(should|will)|"
+    r"not\s+(to\s+)?)\s*\w{0,6}\s*"
+    r"(share|disclose|reveal|tell|give|provide|send|ask)",
+    re.IGNORECASE)
+
+
+def _is_negated(text: str, match: re.Match) -> bool:
+    """True if the request verb near this match is negated (an advisory like
+    'never share your OTP'), so we should NOT treat it as a demand."""
+    ctx = text[max(0, match.start() - 30): match.end() + 4]
+    return bool(_NEG.search(ctx))
 
 
 @dataclass
@@ -153,7 +172,7 @@ class SensitiveDetector:
         for item, warning, patterns in _COMPILED:
             for pat in patterns:
                 m = pat.search(text)
-                if m:
+                if m and not _is_negated(text, m):
                     found[item] = {
                         "item": item,
                         "warning": warning,
