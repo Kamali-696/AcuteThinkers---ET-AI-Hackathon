@@ -114,15 +114,26 @@ def main():
         return LABELS[lab], probs
 
     tests = [
+        # --- the real false positives from the user's phone (must NOT be fraud) ---
+        ("POTHYS Supermarket Wednesday Deals Onion Big:Rs26/kg Tomato Rs20/kg Sugar Rs42/kg. Visit today!", "spam"),
+        ("Ekart Update: OTP 014516 for your shipment Apple with tracking id FMPP3348270737. Share the OTP only after checking the product.", "ham"),
+        ("Ekart Update: Apple iPhone 15 will be delivered by 11 pm today. Share Open Box Delivery Code 014516 at the time of open box delivery.", "ham"),
+        # --- other legit hard negatives ---
         ("Rs 2450 debited from your HDFC A/c XX3421. Avl Bal Rs 8540.", "ham"),
         ("482190 is your OTP for Amazon login. Do NOT share this OTP with anyone.", "ham"),
         ("Your Flipkart order will be delivered today by 7 PM. Prepaid.", "ham"),
+        ("Your Uber is arriving. Swift TN01AB1234, driver Kumar. Share OTP 4471 with the driver to start the ride.", "ham"),
         ("Hey are we still meeting tomorrow for lunch?", "ham"),
+        # --- spam ---
         ("MEGA SALE 70% OFF on Nike. Shop now bit.ly/3xKq2", "spam"),
         ("Instant personal loan up to Rs 10 lakh! No documents. Call now.", "spam"),
+        ("Saravana Stores lucky draw: shop for Rs 2000 this week and win exciting gifts!", "spam"),
+        # --- fraud ---
         ("URGENT: Your SBI account will be BLOCKED today. Update KYC now: sbi-verify.co", "fraud"),
-        ("Congratulations! You WON Rs 25 lakh in KBC. Claim: rb.gy/win99 pay fee first.", "fraud"),
-        ("Your parcel is held. Pay Rs 25 customs charge to release: short.ly/claim", "fraud"),
+        ("Congratulations! You WON Rs 25 lakh in KBC. Claim: rb.gy/win99 pay processing fee first.", "fraud"),
+        ("Your parcel is held at customs. Pay Rs 25 clearance fee to release: short.ly/claim", "fraud"),
+        ("Dear customer, share the OTP sent to your mobile to verify and unblock your SBI account.", "fraud"),
+        ("Your loan of Rs 5 lakh is APPROVED! Pay Rs 2500 processing fee to disburse: bit.ly/loan9", "fraud"),
     ]
     print("\n=== self-test (mimics Kotlin inference from the exported asset) ===")
     ok = 0

@@ -81,13 +81,17 @@
   .controls { display:flex; gap:12px; justify-content:center; margin:22px 0; }
   .btn { display:inline-flex; align-items:center; gap:9px; border:0;
          border-radius:12px; padding:14px 28px; font-size:14.5px; font-weight:700;
-         letter-spacing:.02em; cursor:pointer; transition:transform .1s, opacity .2s; }
+         letter-spacing:.02em; cursor:pointer; transition:transform .1s, opacity .2s, background .2s, box-shadow .2s; }
+  .btn:hover:not(:disabled) { opacity:.95; transform:translateY(-1px); }
   .btn:active { transform:scale(.97); }
   .btn:disabled { opacity:.45; cursor:default; }
   .btn-primary { background:linear-gradient(135deg, var(--accent), #3d55d4);
                  color:#fff; box-shadow:0 6px 22px rgba(79,110,247,.35); }
+  .btn-primary:hover:not(:disabled) { box-shadow:0 8px 24px rgba(79,110,247,.5); }
   .btn-stop { background:var(--panel2); color:var(--text);
               border:1px solid var(--line); display:none; }
+  .btn-secondary { background:var(--panel2); color:var(--text); border:1px solid var(--line); }
+  .btn-secondary:hover:not(:disabled) { background:var(--line); }
   .btn svg { width:16px; height:16px; }
 
   /* ---------- alerts (local tab test) ---------- */
@@ -188,8 +192,9 @@
   #smsInput:focus { outline:none; border-color:var(--accent); }
   .sms-actions { display:flex; gap:10px; margin-top:12px; flex-wrap:wrap; }
   .sms-chip { background:var(--panel2); border:1px solid var(--line); color:#aeb8d6;
-              border-radius:99px; padding:6px 12px; font-size:11.5px; cursor:pointer; }
-  .sms-chip:hover { border-color:var(--accent); }
+              border-radius:99px; padding:6px 12px; font-size:11.5px; cursor:pointer;
+              transition:all .2s ease; }
+  .sms-chip:hover { border-color:var(--accent); background:rgba(79,110,247,.15); color:#fff; }
   .sms-result { margin-top:14px; display:none; border-radius:12px; padding:14px 16px;
                 border:1px solid var(--line); border-left-width:4px; background:var(--panel2); }
   .sms-result.show { display:block; animation:slideIn .3s ease; }
@@ -238,7 +243,7 @@
   <div class="monitor-panel">
     <h2>
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" stroke="#7c93ff" stroke-width="1.8"/><path d="M12 7 V12 L15.5 14.5" stroke="#7c93ff" stroke-width="1.8" stroke-linecap="round"/></svg>
-      Live activity — all devices
+      Live activity — all devices (<span id="sessionCount">0</span> active)
       <span class="conn-dot" id="monDot" style="margin-left:auto"></span>
     </h2>
     <div class="monitor-sub">Live phone calls appear here automatically — the AlertSphere app
@@ -309,6 +314,7 @@
     <textarea id="smsInput" placeholder="e.g. URGENT: Your SBI account will be BLOCKED today. Update KYC now: sbi-verify.co"></textarea>
     <div class="sms-actions">
       <button id="smsBtn" class="btn btn-primary" style="padding:10px 20px;font-size:13.5px">Analyze message</button>
+      <button id="smsClearBtn" class="btn btn-secondary" style="padding:10px 20px;font-size:13.5px">Clear</button>
       <span class="sms-chip" data-fill="URGENT: Your SBI account will be BLOCKED today. Update KYC now: sbi-verify.co">try: fake KYC</span>
       <span class="sms-chip" data-fill="Congratulations! You WON Rs 25 lakh in the KBC lucky draw. Claim now: rb.gy/win99, pay processing fee first.">try: lottery</span>
       <span class="sms-chip" data-fill="482190 is your OTP for Amazon login. Do NOT share this OTP with anyone.">try: real OTP</span>
@@ -508,6 +514,8 @@ const monSessions = new Map(); // session_id -> {source, risk, transcript, alert
 function monRender() {
   const box = $('sessions');
   const ids = [...monSessions.keys()].reverse(); // newest first
+  const activeCount = [...monSessions.values()].filter(s => !s.closed).length;
+  $('sessionCount').textContent = activeCount;
   if (ids.length === 0) {
     box.innerHTML = '<div class="monitor-empty" id="sessionsEmpty">No active sessions. Waiting for a call or test to begin…</div>';
     return;
@@ -616,6 +624,11 @@ async function checkSms() {
   }
 }
 $('smsBtn').onclick = checkSms;
+$('smsClearBtn').onclick = () => {
+  $('smsInput').value = '';
+  $('smsResult').className = 'sms-result';
+  $('smsResult').style.display = 'none';
+};
 document.querySelectorAll('.sms-chip').forEach(c =>
   c.onclick = () => { $('smsInput').value = c.dataset.fill; checkSms(); });
 </script>
